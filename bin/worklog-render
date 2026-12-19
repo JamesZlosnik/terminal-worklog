@@ -1,0 +1,974 @@
+#!/usr/bin/env python3
+"""worklog-render: turn worklog logs into pages and drafts.
+
+  worklog-render view    LOG [-o OUT.html]          one log as an HTML timeline
+  worklog-render index   DIR [-o OUT.html]          every log in DIR: calendar, search, list
+  worklog-render methods LOG [LOG ...] [-o OUT.md]  a draft Methods section (Markdown)
+
+Python 3.6+, standard library only. Part of worklog (MIT licence).
+
+Pages are self-contained: the log travels as a JSON data block that is never
+executed, the page runs one fixed script, and a Content-Security-Policy allows
+only that script (by hash) and no network access.
+"""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shlex
+import sys
+import tempfile
+from datetime import date, datetime, timedelta
+
+__version__ = "2.1.0"
+
+# --------------------------------------------------------------------------
+# Parsing
+# --------------------------------------------------------------------------
+
+RE_ON = re.compile(r"^=== worklog ON — (.+?) — (.*?) — (.*) ===$")
+RE_OFF = re.compile(r"^=== worklog (OFF|shell exited) — (.*) ===$")
+RE_STATUS = re.compile(r"^ {12}↳ (?:ok|EXIT (\d+)) · ([0-9hms]+)$")
+RE_CONT = re.compile(r"^ {12}(.*)$")
+RE_CTX = re.compile(r"^(\d\d:\d\d:\d\d)  \[(in|env|git|nextflow) (.*)\]$")
+RE_NOTE = re.compile(r"^(\d\d:\d\d:\d\d)  (##|#!|#\?|#=|#)(?: (.*))?$")
+RE_CMD = re.compile(r"^(\d\d:\d\d:\d\d)  \$ (.*)$")
+RE_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+RE_BIDI = re.compile("[\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+NOTE_KIND = {"#": "note", "##": "heading", "#!": "important", "#?": "question", "#=": "answer"}
+PRIVATE = "[private command not logged]"
+
+
+def clean(s):
+    return RE_BIDI.sub("?", RE_CTRL.sub("", s or ""))
+
+
+def to_secs(d):
+    m = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?", d or "")
+    if not d or not m:
+        return 0
+    h, mi, s = (int(x) if x else 0 for x in m.groups())
+    return h * 3600 + mi * 60 + s
+
+
+def parse_log(path):
+    """Return a dict with the log's events and summary numbers."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    try:
+        fallback_day = date.fromtimestamp(os.path.getmtime(path)).isoformat()
+    except OSError:
+        fallback_day = None
+    events = []
+    pending = None
+    day, last_time = fallback_day, "00:00:00"
+
+    def stamp(e):
+        nonlocal day, last_time
+        if e["time"] < last_time and day:  # clock went past midnight
+            day = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+        last_time = e["time"]
+        e["day"] = day
+        return e
+
+    def add(e):
+        e["i"] = len(events)
+        events.append(e)
+
+    def flush(rc=None, dur="", secs=0):
+        nonlocal pending
+        if pending is not None:
+            pending.update(rc=rc, dur=dur, s=secs)
+            add(pending)
+            pending = None
+
+    for raw in lines:
+        line = raw.rstrip("\r")
+        m = RE_STATUS.match(line)
+        if m:
+            if pending is not None:
+                flush(int(m.group(1)) if m.group(1) else 0, m.group(2), to_secs(m.group(2)))
+            continue
+        m = RE_CONT.match(line)
+        if m and pending is not None:
+            pending["cmd"] += "\n" + clean(m.group(1))
+            continue
+        flush()
+        m = RE_ON.match(line)
+        if m:
+            when = clean(m.group(1))
+            day = when[:10] if re.match(r"\d{4}-\d\d-\d\d", when) else fallback_day
+            last_time = when[11:19] if len(when) >= 19 else "00:00:00"
+            add({"t": "on", "date": when, "day": day, "host": clean(m.group(2)), "dir": clean(m.group(3))})
+            continue
+        m = RE_OFF.match(line)
+        if m:
+            add({"t": "off", "date": clean(m.group(2)), "how": m.group(1)})
+            continue
+        m = RE_CTX.match(line)
+        if m:
+            add(stamp({"t": "ctx", "time": m.group(1), "kind": m.group(2), "text": clean(m.group(3))}))
+            continue
+        m = RE_NOTE.match(line)
+        if m:
+            add(stamp({"t": "note", "time": m.group(1), "kind": NOTE_KIND[m.group(2)], "text": clean(m.group(3) or "")}))
+            continue
+        m = RE_CMD.match(line)
+        if m:
+            pending = stamp({"t": "cmd", "time": m.group(1), "cmd": clean(m.group(2))})
+            continue
+    flush()
+
+    # Each answer (#=) closes the most recent question (#?) still open in this log.
+    open_q = []
+    for e in events:
+        if e["t"] == "note" and e["kind"] == "question":
+            open_q.append(e["i"])
+        elif e["t"] == "note" and e["kind"] == "answer" and open_q:
+            q = open_q.pop()
+            events[q]["a"] = e["i"]
+            e["q"] = q
+
+    cmds = [e for e in events if e["t"] == "cmd" and e["cmd"] != PRIVATE]
+    notes = [e for e in events if e["t"] == "note" and e["kind"] != "heading"]
+    days = sorted({e["day"] for e in events if e.get("day")})
+    return {
+        "path": os.path.abspath(path),
+        "file": os.path.basename(path),
+        "events": events,
+        "commands": len(cmds),
+        "fails": sum(1 for e in cmds if e["rc"] not in (None, 0)),
+        "notes": len(notes),
+        "questions": sum(1 for e in notes if e["kind"] == "question"),
+        "open_questions": len(open_q),
+        "secs": sum(e["s"] for e in cmds),
+        "sessions": sum(1 for e in events if e["t"] == "on"),
+        "first": days[0] if days else None,
+        "last": days[-1] if days else None,
+    }
+
+
+# --------------------------------------------------------------------------
+# Methods draft
+# --------------------------------------------------------------------------
+
+# executable -> (display name, sentence with {t}, citation pointer or None)
+TOOLS = {
+    "fastqc": ("FastQC", "Read quality was assessed with {t}", "Andrews S (2010) FastQC, Babraham Bioinformatics"),
+    "multiqc": ("MultiQC", "Quality-control reports were summarised with {t}", "Ewels P et al. (2016) Bioinformatics"),
+    "fastp": ("fastp", "Reads were adapter- and quality-trimmed with {t}", "Chen S et al. (2018) Bioinformatics"),
+    "trimmomatic": ("Trimmomatic", "Reads were trimmed with {t}", "Bolger AM et al. (2014) Bioinformatics"),
+    "cutadapt": ("Cutadapt", "Adapters were removed with {t}", "Martin M (2011) EMBnet.journal"),
+    "bbduk.sh": ("BBDuk (BBTools)", "Reads were filtered with {t}", "Bushnell B, BBMap/BBTools"),
+    "porechop": ("Porechop", "Nanopore adapters were removed with {t}", "Wick R, Porechop (GitHub)"),
+    "filtlong": ("Filtlong", "Long reads were filtered with {t}", "Wick R, Filtlong (GitHub)"),
+    "nanoplot": ("NanoPlot", "Long-read quality was assessed with {t}", "De Coster W et al. (2018) Bioinformatics"),
+    "kraken2": ("Kraken 2", "Reads were taxonomically classified with {t}", "Wood DE et al. (2019) Genome Biology"),
+    "bracken": ("Bracken", "Taxon abundances were re-estimated with {t}", "Lu J et al. (2017) PeerJ Computer Science"),
+    "metaphlan": ("MetaPhlAn", "Taxonomic profiles were generated with {t}", "Blanco-Míguez A et al. (2023) Nature Biotechnology"),
+    "humann": ("HUMAnN", "Functional profiles were generated with {t}", "Beghini F et al. (2021) eLife"),
+    "megahit": ("MEGAHIT", "Reads were assembled with {t}", "Li D et al. (2015) Bioinformatics"),
+    "spades.py": ("SPAdes", "Reads were assembled with {t}", "Bankevich A et al. (2012) J Comput Biol"),
+    "metaspades.py": ("metaSPAdes", "Metagenomes were assembled with {t}", "Nurk S et al. (2017) Genome Research"),
+    "flye": ("Flye", "Long reads were assembled with {t}", "Kolmogorov M et al. (2019) Nature Biotechnology"),
+    "unicycler": ("Unicycler", "Genomes were assembled with {t}", "Wick RR et al. (2017) PLoS Comput Biol"),
+    "medaka_consensus": ("Medaka", "Assemblies were polished with {t}", "Oxford Nanopore Technologies, Medaka (GitHub)"),
+    "quast.py": ("QUAST", "Assemblies were evaluated with {t}", "Gurevich A et al. (2013) Bioinformatics"),
+    "metaquast.py": ("MetaQUAST", "Metagenome assemblies were evaluated with {t}", "Mikheenko A et al. (2016) Bioinformatics"),
+    "metabat2": ("MetaBAT 2", "Contigs were binned with {t}", "Kang DD et al. (2019) PeerJ"),
+    "run_maxbin.pl": ("MaxBin 2", "Contigs were binned with {t}", "Wu YW et al. (2016) Bioinformatics"),
+    "checkm": ("CheckM", "Bin completeness and contamination were estimated with {t}", "Parks DH et al. (2015) Genome Research"),
+    "checkm2": ("CheckM2", "Bin completeness and contamination were estimated with {t}", "Chklovski A et al. (2023) Nature Methods"),
+    "gtdbtk": ("GTDB-Tk", "Genomes were taxonomically classified with {t}", "Chaumeil PA et al. (2022) Bioinformatics"),
+    "busco": ("BUSCO", "Completeness was assessed with {t}", "Manni M et al. (2021) Mol Biol Evol"),
+    "prokka": ("Prokka", "Genomes were annotated with {t}", "Seemann T (2014) Bioinformatics"),
+    "bakta": ("Bakta", "Genomes were annotated with {t}", "Schwengers O et al. (2021) Microbial Genomics"),
+    "prodigal": ("Prodigal", "Genes were predicted with {t}", "Hyatt D et al. (2010) BMC Bioinformatics"),
+    "abricate": ("ABRicate", "Antimicrobial resistance genes were identified with {t}", "Seemann T, ABRicate (GitHub)"),
+    "amrfinder": ("AMRFinderPlus", "Antimicrobial resistance genes were identified with {t}", "Feldgarden M et al. (2021) Scientific Reports"),
+    "rgi": ("RGI (CARD)", "Antimicrobial resistance genes were identified with {t}", "Alcock BP et al. (2023) Nucleic Acids Research"),
+    "mlst": ("mlst", "Sequence types were assigned with {t}", "Seemann T, mlst (GitHub); Jolley KA et al. (2018) Wellcome Open Research"),
+    "bowtie2": ("Bowtie 2", "Reads were mapped with {t}", "Langmead B, Salzberg SL (2012) Nature Methods"),
+    "bowtie2-build": ("Bowtie 2", "Reference indexes were built with {t}", "Langmead B, Salzberg SL (2012) Nature Methods"),
+    "bwa": ("BWA", "Reads were mapped with {t}", "Li H, Durbin R (2009) Bioinformatics"),
+    "bwa-mem2": ("BWA-MEM2", "Reads were mapped with {t}", "Vasimuddin M et al. (2019) IEEE IPDPS"),
+    "minimap2": ("minimap2", "Reads were aligned with {t}", "Li H (2018) Bioinformatics"),
+    "samtools": ("SAMtools", "Alignments were processed with {t}", "Danecek P et al. (2021) GigaScience"),
+    "bcftools": ("BCFtools", "Variants were processed with {t}", "Danecek P et al. (2021) GigaScience"),
+    "snippy": ("Snippy", "Variants were called with {t}", "Seemann T, Snippy (GitHub)"),
+    "mafft": ("MAFFT", "Sequences were aligned with {t}", "Katoh K, Standley DM (2013) Mol Biol Evol"),
+    "iqtree": ("IQ-TREE", "Phylogenies were inferred with {t}", "Minh BQ et al. (2020) Mol Biol Evol"),
+    "iqtree2": ("IQ-TREE 2", "Phylogenies were inferred with {t}", "Minh BQ et al. (2020) Mol Biol Evol"),
+    "panaroo": ("Panaroo", "The pangenome was inferred with {t}", "Tonkin-Hill G et al. (2020) Genome Biology"),
+    "roary": ("Roary", "The pangenome was inferred with {t}", "Page AJ et al. (2015) Bioinformatics"),
+    "diamond": ("DIAMOND", "Protein searches were run with {t}", "Buchfink B et al. (2021) Nature Methods"),
+    "blastn": ("BLAST+ (blastn)", "Sequences were searched with {t}", "Camacho C et al. (2009) BMC Bioinformatics"),
+    "blastp": ("BLAST+ (blastp)", "Sequences were searched with {t}", "Camacho C et al. (2009) BMC Bioinformatics"),
+    "blastx": ("BLAST+ (blastx)", "Sequences were searched with {t}", "Camacho C et al. (2009) BMC Bioinformatics"),
+    "makeblastdb": ("BLAST+ (makeblastdb)", "BLAST databases were built with {t}", "Camacho C et al. (2009) BMC Bioinformatics"),
+    "hmmsearch": ("HMMER (hmmsearch)", "Profile searches were run with {t}", "Eddy SR (2011) PLoS Comput Biol"),
+    "hmmscan": ("HMMER (hmmscan)", "Profile searches were run with {t}", "Eddy SR (2011) PLoS Comput Biol"),
+    "seqkit": ("SeqKit", "Sequence files were processed with {t}", "Shen W et al. (2016) PLoS ONE"),
+    "fastani": ("FastANI", "Average nucleotide identity was computed with {t}", "Jain C et al. (2018) Nature Communications"),
+    "mash": ("Mash", "Genome distances were estimated with {t}", "Ondov BD et al. (2016) Genome Biology"),
+}
+ALIASES = {"spades": "spades.py", "metaspades": "metaspades.py", "quast": "quast.py", "metaquast": "metaquast.py",
+           "medaka": "medaka_consensus", "fastANI": "fastani", "NanoPlot": "nanoplot", "humann3": "humann",
+           "maxbin2": "run_maxbin.pl", "bbduk": "bbduk.sh", "amrfinderplus": "amrfinder", "trimmomatic.jar": "trimmomatic"}
+SUBCOMMAND_TOOLS = {"samtools", "bcftools", "checkm", "checkm2", "gtdbtk", "seqkit", "mash", "diamond", "bwa", "rgi"}
+HOUSEKEEPING = set("""cd ls ll la l pwd echo printf cat less more head tail wc grep egrep fgrep rg zcat zless zgrep gunzip
+gzip bgzip pigz tar unzip zip cp mv rm mkdir rmdir touch ln chmod chown nano vim vi nvim emacs code open clear history
+man which type whereis export unset source . alias conda mamba micromamba module ml pip pip3 uv brew git ssh scp rsync
+wget curl du df top htop ps kill jobs fg bg sleep true false exit logout cut sort uniq awk sed tr paste find xargs tee
+diff date tmux screen watch ping make sbatch squeue scancel sacct sinfo qsub qstat docker singularity apptainer
+worklog test [ basename dirname realpath readlink md5sum md5 shasum sha256sum tree file stat jupyter quarto""".split())
+WRAPPERS = {"sudo", "time", "nohup", "nice", "command", "exec", "env", "srun", "mpirun", "xvfb-run", "caffeinate"}
+SCRIPT_RUNNERS = {"Rscript": "R", "python": "Python", "python3": "Python", "bash": "shell", "sh": "shell",
+                  "perl": "Perl", "julia": "Julia"}
+DROP_FLAGS = {"-t", "--threads", "--thread", "--cpus", "--cpu", "--cores", "-@", "-j", "--jobs", "--num-threads",
+              "--num_threads", "--nproc", "-w", "--workers", "-o", "-O", "-i", "-I", "--in", "--in1", "--in2",
+              "--out", "--out1", "--out2", "--output", "--outdir", "--output-dir", "--outfile", "--input",
+              "--report", "--html", "--json", "--prefix", "--force", "--quiet", "--memory", "--mem", "--tmp",
+              "--tmpdir", "--temp-dir"}
+TOOL_KEEP = {}  # tool -> flags in DROP_FLAGS that this tool uses for something else
+DATAFILE = re.compile(r"\.(f(ast)?q|fa(sta)?|fna|faa|ffn|fas|gz|bz2|xz|zst|bam|sam|cram|bai|vcf|bcf|tsv|csv|"
+                      r"txt|json|ya?ml|gff3?|gtf|gbk|gb|html|pdf|png|svg|tre|nwk|aln|sto|log|out|tab|report|"
+                      r"bracken|config|conf|nf|r|py|sh|k2d|hmm)$", re.I)
+VOLATILE = re.compile(r"[$*?`]")
+
+
+def _value(v):
+    """How a flag's value appears in a Methods draft: None = leave the flag out."""
+    if VOLATILE.search(v) or DATAFILE.search(v):
+        return None          # input/output files, globs, shell variables
+    if "/" in v or v.startswith("~"):
+        return os.path.basename(v.rstrip("/")) or None   # databases and folders: keep the name
+    return v
+
+
+def _split_segments(cmd):
+    text = cmd.replace("\\\n", " ").replace("\n", " ; ")
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        tokens = text.split()
+    segs, cur = [], []
+    for tok in tokens:
+        if tok and all(c in ";&|()" for c in tok):
+            if cur:
+                segs.append(cur)
+            cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segs.append(cur)
+    return segs
+
+
+def _strip_prefix(seg):
+    toks = list(seg)
+    while toks:
+        t = toks[0]
+        if t in ("do", "then", "else", "{", "!"):
+            toks.pop(0)
+        elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+            toks.pop(0)
+        elif t in WRAPPERS:
+            toks.pop(0)
+            while toks and (toks[0].startswith("-") or toks[0].isdigit()):
+                toks.pop(0)
+        elif t in ("conda", "mamba", "micromamba") and len(toks) > 1 and toks[1] == "run":
+            toks = toks[2:]
+            while toks and toks[0].startswith("-"):
+                opt = toks.pop(0)
+                if opt in ("-n", "--name", "-p", "--prefix") and toks:
+                    toks.pop(0)
+        elif t in ("singularity", "apptainer") and len(toks) > 2 and toks[1] in ("exec", "run"):
+            toks = toks[2:]
+            while toks and toks[0].startswith("-"):
+                toks.pop(0)
+            toks = toks[1:]  # image
+        else:
+            break
+    return toks
+
+
+def _params(tool, args):
+    keep, i = [], 0
+    allowed = TOOL_KEEP.get(tool, set())
+    while i < len(args):
+        a = args[i]
+        if a.startswith("-") and len(a) > 1 and not re.match(r"^-\d", a):
+            flag, eq, inline = a.partition("=")
+            nxt = args[i + 1] if i + 1 < len(args) else None
+            takes = not eq and nxt is not None and not nxt.startswith("-")
+            if flag in DROP_FLAGS and flag not in allowed:
+                i += 2 if takes else 1
+                continue
+            if eq:
+                v = _value(inline)
+                if v is not None:
+                    keep.append(flag + "=" + v)
+                i += 1
+            elif takes:
+                v = _value(nxt)
+                if v is not None:
+                    keep.append(a + " " + v)
+                i += 2
+            else:
+                keep.append(a)
+                i += 1
+        else:
+            i += 1  # positional: usually files
+    return keep
+
+
+def _md_cell(s):
+    return s.replace("|", "\\|")
+
+
+def methods_markdown(logs):
+    """Build a draft Methods section from parsed logs."""
+    groups = {}      # key -> dict
+    scripts = {}     # language -> [paths]
+    unknown = []
+    nf_runs, envs, gits = [], [], []
+    for log in logs:
+        for e in log["events"]:
+            if e["t"] == "ctx":
+                if e["kind"] == "nextflow":
+                    nf_runs.append(e["text"])
+                elif e["kind"] == "env" and e["text"] not in envs and e["text"] != "none":
+                    envs.append(e["text"])
+                elif e["kind"] == "git" and e["text"] not in gits:
+                    gits.append(e["text"])
+                continue
+            if e["t"] != "cmd" or e["rc"] != 0 or e["cmd"] == PRIVATE:
+                continue
+            for seg in _split_segments(e["cmd"]):
+                toks = _strip_prefix(seg)
+                if not toks or toks[0] in ("for", "while", "if", "done", "fi", "esac", "case", "}"):
+                    continue
+                exe = os.path.basename(toks[0])
+                exe = ALIASES.get(exe, exe)
+                low = exe.lower()
+                args = toks[1:]
+                if exe in SCRIPT_RUNNERS:
+                    if args[:1] and args[0] in ("-c", "-e", "-m", "--version", "-V"):
+                        continue
+                    script = next((a for a in args if not a.startswith("-")), None)
+                    if script:
+                        lst = scripts.setdefault(SCRIPT_RUNNERS[exe], [])
+                        if script not in lst:
+                            lst.append(script)
+                    continue
+                if low == "nextflow":
+                    if args[:1] == ["run"] and len(args) > 1:
+                        key = ("nextflow", args[1])
+                        g = groups.setdefault(key, {"kind": "nextflow", "runs": 0, "first": e, "args": None})
+                        g["runs"] += 1
+                        g["args"] = args[1:]
+                    continue
+                if low in TOOLS:
+                    sub = None
+                    if low in SUBCOMMAND_TOOLS and args and not args[0].startswith("-"):
+                        sub, args = args[0], args[1:]
+                    key = (low, sub)
+                    g = groups.setdefault(key, {"kind": "tool", "runs": 0, "first": e, "params": []})
+                    g["runs"] += 1
+                    g["params"] = _params(low, args)
+                elif low not in HOUSEKEEPING and re.match(r"^[A-Za-z0-9_.+-]+$", exe) and exe not in unknown:
+                    unknown.append(exe)
+
+    names = ", ".join(log["file"] for log in logs)
+    out = ["# Methods (draft)", "",
+           "> Generated by worklog from " + names + ". It covers only commands that finished "
+           "successfully. Check every sentence, fill in each [version], and delete steps that were not "
+           "part of the final analysis.", "", "## Methods", ""]
+    sentences, cites, rows = [], [], []
+    phrases = {}   # phrase -> [tool texts], in first-use order
+    for key, g in groups.items():
+        if g["kind"] == "nextflow":
+            pipe = key[1]
+            a = g["args"][1:]
+            rev = prof = None
+            confs, params = [], []
+            i = 0
+            while i < len(a):
+                t = a[i]
+                nxt = a[i + 1] if i + 1 < len(a) else None
+                if t == "-r" and nxt:
+                    rev = nxt
+                    i += 2
+                    continue
+                if t == "-profile" and nxt:
+                    prof = nxt
+                    i += 2
+                    continue
+                if t in ("-c", "-params-file") and nxt:
+                    confs.append(nxt)
+                    i += 2
+                    continue
+                if t.startswith("--"):
+                    if nxt is not None and not nxt.startswith("-"):
+                        v = _value(nxt)
+                        if t not in ("--input", "--outdir") and v is not None:
+                            params.append(t + " " + v)
+                        i += 2
+                    else:
+                        params.append(t)
+                        i += 1
+                    continue
+                i += 1
+            is_nfcore = pipe.startswith("nf-core/")
+            what = ("the " + pipe + " pipeline" + (" (revision " + rev + ")" if rev else " [revision]")) if is_nfcore \
+                else ("a custom Nextflow workflow (" + pipe + ")")
+            s = "Data were processed with " + what + ", run with Nextflow [version]"
+            extra = []
+            if prof:
+                extra.append("profile " + prof)
+            if confs:
+                extra.append("custom configuration")
+            if extra:
+                s += " (" + "; ".join(extra) + ")"
+            if params:
+                s += ". Non-default pipeline parameters: " + ", ".join("`" + p + "`" for p in params)
+            sentences.append(s + ".")
+            cites.append("Nextflow: Di Tommaso P et al. (2017) Nature Biotechnology")
+            if is_nfcore:
+                cites.append("nf-core: Ewels PA et al. (2020) Nature Biotechnology")
+                cites.append(pipe + ": see the pipeline's CITATIONS.md and Zenodo DOI for the release you used")
+            rows.append(("Nextflow · " + pipe, " ".join(filter(None, ["-r " + rev if rev else "", "-profile " + prof if prof else ""] + params)), g["runs"], g["first"]))
+        else:
+            tool, sub = key
+            disp, phrase, cite = TOOLS[tool]
+            label = disp + (" " + sub if sub else "")
+            p = g["params"]
+            t = label + " [version]" + (" (`" + " ".join(p) + "`)" if p else "")
+            if phrase not in phrases:
+                phrases[phrase] = []
+                sentences.append(phrase)          # placeholder, filled below
+            phrases[phrase].append(t)
+            if cite:
+                c = disp.split(" (")[0] + ": " + cite
+                if c not in cites:
+                    cites.append(c)
+            rows.append((label, " ".join(p), g["runs"], g["first"]))
+    def _and(xs):
+        return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+    sentences = [phrases[x] and x.format(t=_and(phrases[x])) + "." if x in phrases else x for x in sentences]
+    for lang, paths in scripts.items():
+        paths = [os.path.basename(p) for p in paths]
+        sentences.append("Downstream analyses used custom " + lang + " scripts (" + ", ".join("`" + p + "`" for p in paths) + ").")
+        if lang == "R":
+            cites.append("R: R Core Team, R: A language and environment for statistical computing")
+    if sentences:
+        out.append(" ".join(sentences))
+    else:
+        out.append("_No recognised analysis tools in the successful commands of this log._")
+    out.append("")
+    if unknown:
+        out += ["Other programs that were run (describe them if they matter): " + ", ".join("`" + u + "`" for u in unknown) + ".", ""]
+    if rows:
+        out += ["## Steps, in order of first use", "", "| Tool | Parameters kept | Runs | First used |", "|---|---|---|---|"]
+        for label, params, runs, first in rows:
+            out.append("| " + _md_cell(label) + " | " + (_md_cell("`" + params + "`") if params else "–") + " | " +
+                       str(runs) + " | " + (first.get("day") or "") + " " + first["time"] + " |")
+        out.append("")
+    if nf_runs or envs or gits:
+        out += ["## Provenance", ""]
+        for r in nf_runs:
+            out.append("- Nextflow run: " + r)
+        for v in envs:
+            out.append("- Software environment: " + v + (" (record it with `conda env export -n " + v.split(": ", 1)[1] + "`)" if v.startswith("conda: ") else ""))
+        for g in gits:
+            out.append("- Code: git " + g)
+        out.append("")
+    if cites:
+        out += ["## References to check", "", "Pointers only: confirm each reference and add the full citation.", ""]
+        out += ["- " + c for c in cites]
+        out.append("")
+    return "\n".join(out)
+
+
+# --------------------------------------------------------------------------
+# Writing files
+# --------------------------------------------------------------------------
+
+def write_private(path, text):
+    """Write text to path atomically, readable only by you; never through a symlink."""
+    path = os.path.abspath(path)
+    if os.path.islink(path) or os.path.isdir(path):
+        sys.exit("worklog-render: refusing to write over a symlink or folder: " + path)
+    fd, tmp = tempfile.mkstemp(prefix=".worklog-", suffix=".tmp", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def json_for_html(obj):
+    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026") \
+            .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def page(title, css, data, js):
+    digest = base64.b64encode(hashlib.sha256(js.encode("utf-8")).digest()).decode("ascii")
+    csp = ("default-src 'none'; script-src 'sha256-%s'; style-src 'unsafe-inline'; img-src 'none'; "
+           "connect-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'" % digest)
+    esc = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return ("<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n"
+            "<meta http-equiv=\"Content-Security-Policy\" content=\"" + csp + "\">\n"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+            "<meta name=\"generator\" content=\"worklog " + __version__ + "\">\n"
+            "<title>" + esc + "</title>\n<style>" + BASE_CSS + css + "</style></head>\n"
+            "<body><div class=\"wrap\" id=\"app\"></div>\n"
+            "<script type=\"application/json\" id=\"wl-data\">" + json_for_html(data) + "</script>\n"
+            "<script>" + js + "</script></body></html>\n")
+
+
+def render_view(log_path, out=None):
+    log = parse_log(log_path)
+    out = out or re.sub(r"\.log$", "", log["path"]) + ".html"
+    data = {"file": log["file"], "made": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "version": __version__, "log": log["events"], "methods": methods_markdown([log])}
+    write_private(out, page(log["file"] + " · worklog", VIEW_CSS, data, VIEW_JS))
+    return out
+
+
+def render_index(folder, out=None, pages=True):
+    folder = os.path.abspath(folder)
+    names = sorted(n for n in os.listdir(folder) if n.endswith(".log") and not n.startswith(".")
+                   and os.path.isfile(os.path.join(folder, n)) and not os.path.islink(os.path.join(folder, n)))
+    logs, days, items = [], {}, []
+    for li, n in enumerate(names):
+        p = os.path.join(folder, n)
+        log = parse_log(p)
+        html_path = p[:-4] + ".html"
+        if pages:
+            try:
+                stale = not os.path.exists(html_path) or os.path.getmtime(html_path) < os.path.getmtime(p)
+            except OSError:
+                stale = True
+            if stale and not os.path.islink(html_path) and not os.path.isdir(html_path):
+                render_view(p, html_path)
+        logs.append({"name": n, "html": os.path.basename(html_path), "first": log["first"], "last": log["last"],
+                     "sessions": log["sessions"], "cmds": log["commands"], "notes": log["notes"],
+                     "openq": log["open_questions"], "fails": log["fails"], "secs": log["secs"]})
+        for e in log["events"]:
+            d = e.get("day")
+            if not d or e["t"] not in ("cmd", "note"):
+                continue
+            rec = days.setdefault(d, {"c": 0, "n": 0, "f": 0, "logs": []})
+            if li not in rec["logs"]:
+                rec["logs"].append(li)
+            if e["t"] == "cmd" and e["cmd"] != PRIVATE:
+                rec["c"] += 1
+                if e["rc"] not in (None, 0):
+                    rec["f"] += 1
+                items.append([li, e["i"], d, e["time"], "fail" if e["rc"] not in (None, 0) else "cmd", e["cmd"][:400]])
+            elif e["t"] == "note":
+                rec["n"] += 1
+                items.append([li, e["i"], d, e["time"], e["kind"], e["text"][:400]])
+    out = out or os.path.join(folder, "index.html")
+    data = {"made": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "today": date.today().isoformat(),
+            "version": __version__, "folder": os.path.basename(folder), "logs": logs, "days": days, "items": items}
+    write_private(out, page("worklog · all logs", INDEX_CSS, data, INDEX_JS))
+    return out
+
+
+# --------------------------------------------------------------------------
+# Page templates (static: never contain log data)
+# --------------------------------------------------------------------------
+
+BASE_CSS = r"""
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1c1c1e;--mute:#6f6e6a;--faint:#a9a7a0;--line:#e4e1d8;--chip:#eeebe3;
+--ok:#2f9a6a;--okbg:#e6f4ec;--fail:#d4433a;--failbg:#fbe9e7;--note:#d9a400;--notebg:#fff7dc;--unk:#9a9890;
+--imp:#e8590c;--impbg:#fff0e6;--q:#3b6fd4;--qbg:#eaf0fc;--ans:#1f8a5b;--ansbg:#e4f3ea;--nf:#0f8b8d;--nfbg:#e3f4f4;
+--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#131313;--card:#1c1c1c;--ink:#ececea;--mute:#9b9a95;--faint:#62615d;--line:#2c2b29;--chip:#252523;
+--ok:#4cc38a;--okbg:#14291f;--fail:#ff6d62;--failbg:#33191a;--note:#f2c23d;--notebg:#2a2412;--unk:#77756f;
+--imp:#ff8a3d;--impbg:#33210f;--q:#7aa2ff;--qbg:#18213a;--ans:#4cc38a;--ansbg:#13281d;--nf:#3cc7c9;--nfbg:#112a2b}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:960px;margin:0 auto;padding:40px 24px 80px}
+.brand{font:600 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--fail);display:flex;align-items:center;gap:8px}
+.brand i{width:9px;height:9px;border-radius:50%;background:var(--fail);display:inline-block}
+.brand a{text-decoration:none;color:var(--mute);margin-left:auto;letter-spacing:0;text-transform:none;font:500 13px var(--sans)}
+.brand a:hover{color:var(--ink)}
+h1{font:650 30px/1.15 var(--sans);letter-spacing:-.02em;margin:10px 0 4px;word-break:break-all}
+.meta{color:var(--mute);font-size:13px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:26px 0 18px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.stat b{display:block;font:650 24px/1.1 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--mute)}
+.stat.fail b{color:var(--fail)} .stat.note b{color:var(--note)} .stat.q b{color:var(--q)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.bar{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;padding:12px 0;margin-top:14px;flex-wrap:wrap;
+background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.seg{display:flex;background:var(--chip);border-radius:9px;padding:3px}
+.seg button,.btn{border:0;background:none;font:500 13px var(--sans);color:var(--mute);padding:5px 12px;border-radius:7px;cursor:pointer}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.btn{background:var(--chip);border-radius:9px;padding:8px 12px}.btn.on{background:var(--ink);color:var(--bg)}
+.bar input{flex:1;min-width:180px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:7px 12px;font:14px var(--sans)}
+.bar input:focus{outline:2px solid color-mix(in srgb,var(--fail) 40%,transparent);outline-offset:-1px}
+.empty{color:var(--mute);text-align:center;padding:40px}
+footer{margin-top:40px;color:var(--faint);font-size:12px;text-align:center}
+.md{font-size:15px;line-height:1.6}.md h3{font:650 20px var(--sans);margin:4px 0 10px}.md h4{font:650 15px var(--sans);margin:18px 0 6px}
+.md blockquote{margin:0 0 12px;padding:8px 12px;border-left:3px solid var(--note);background:var(--notebg);border-radius:6px;color:var(--ink);font-size:14px}
+.md code{font:12.5px var(--mono);background:var(--chip);padding:1px 5px;border-radius:4px}
+.md table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}.md th,.md td{border-bottom:1px solid var(--line);text-align:left;padding:6px 8px;vertical-align:top}
+.md th{color:var(--mute);font-weight:600}.md ul{padding-left:20px;margin:6px 0}.md p{margin:6px 0}
+"""
+
+VIEW_CSS = r"""
+.strip{display:flex;flex-direction:column;gap:8px}
+.strow{display:flex;align-items:center;gap:10px}
+.strow .lbl{font:12px var(--mono);color:var(--mute);width:84px;flex:none}
+.ticks{display:flex;flex-wrap:wrap;gap:3px}
+.tick{width:11px;height:11px;border-radius:3px;background:var(--ok);opacity:.85;cursor:pointer;border:0;padding:0}
+.tick.fail{background:var(--fail);opacity:1}.tick.unk{background:var(--unk)}
+.tick.note{background:var(--note);border-radius:50%;opacity:1}.tick.important{background:var(--imp);border-radius:50%;opacity:1}
+.tick.question{background:var(--q);border-radius:50%;opacity:1}.tick.answer{background:var(--ans);border-radius:50%;opacity:1}.tick.nf{background:var(--nf);transform:rotate(45deg) scale(.8);opacity:1}
+.tick.priv{background:transparent;box-shadow:inset 0 0 0 1.5px var(--faint)}
+.tick:hover{filter:brightness(1.15);outline:2px solid var(--line)}
+.panel{margin-top:14px;padding:18px 22px;position:relative}
+.panel .copy{position:absolute;top:14px;right:14px;opacity:1}
+.session{margin-top:26px}
+.shead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.shead h2{font:650 16px var(--sans);margin:0}.shead .m{font-size:13px;color:var(--mute)}
+.events{position:relative}
+.events::before{content:"";position:absolute;left:83px;top:8px;bottom:8px;width:2px;background:var(--line);border-radius:2px}
+.ev{display:grid;grid-template-columns:70px 28px 1fr;align-items:start;padding:5px 0}
+.ev .time{font:12px/22px var(--mono);color:var(--faint);text-align:right;padding-right:4px;font-variant-numeric:tabular-nums}
+.ev .dot{width:10px;height:10px;border-radius:50%;margin:6px 0 0 9px;background:var(--ok);box-shadow:0 0 0 3px var(--bg);position:relative;z-index:1}
+.ev.fail .dot{background:var(--fail)}.ev.unk .dot{background:var(--unk)}
+.ev.note .dot{background:var(--note);width:12px;height:12px;margin:6px 0 0 8px;transform:rotate(45deg);border-radius:2px}
+.ev.important .dot{background:var(--imp)}.ev.question .dot{background:var(--q)}.ev.answer .dot{background:var(--ans)}
+.ev.ctx .dot,.ev.priv .dot{background:var(--bg);box-shadow:inset 0 0 0 2px var(--faint),0 0 0 3px var(--bg)}
+.ev.ctx.nextflow .dot{box-shadow:inset 0 0 0 2px var(--nf),0 0 0 3px var(--bg)}
+.ev.heading{padding:18px 0 6px}.ev.heading .dot{width:14px;height:4px;border-radius:2px;margin:10px 0 0 7px;background:var(--ink)}
+.ev.heading h3{margin:0;font:650 19px/1.3 var(--sans);letter-spacing:-.01em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:0;position:relative}
+.ev.fail .card{border-color:color-mix(in srgb,var(--fail) 45%,var(--line));background:var(--failbg)}
+.cmd{font:13px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word;margin:0;padding-right:54px}
+.cmd::before{content:"$ ";color:var(--faint)}
+.foot{display:flex;align-items:center;gap:10px;margin-top:6px}
+.pill{font:600 11px/1 var(--mono);padding:4px 7px;border-radius:6px;background:var(--okbg);color:var(--ok);white-space:nowrap}
+.ev.fail .pill{background:var(--fail);color:#fff}.ev.unk .pill{background:var(--chip);color:var(--mute)}
+.dbar{flex:1;height:4px;background:var(--chip);border-radius:3px;overflow:hidden}
+.dbar i{display:block;height:100%;background:var(--ok);border-radius:3px;opacity:.7}.ev.fail .dbar i{background:var(--fail)}
+.copy{position:absolute;top:7px;right:8px;border:1px solid var(--line);background:var(--card);color:var(--mute);font:500 11px var(--sans);
+padding:3px 7px;border-radius:6px;cursor:pointer;opacity:0;transition:opacity .15s}
+.card:hover .copy,.copy:focus{opacity:1}
+.ev.note .card{background:var(--notebg);border-color:color-mix(in srgb,var(--note) 40%,var(--line));font-size:16px;line-height:1.45;padding:10px 14px;white-space:pre-wrap}
+.ev.important .card{background:var(--impbg);border-color:color-mix(in srgb,var(--imp) 45%,var(--line))}
+.ev.question .card{background:var(--qbg);border-color:color-mix(in srgb,var(--q) 45%,var(--line))}
+.ev.answer .card{background:var(--ansbg);border-color:color-mix(in srgb,var(--ans) 45%,var(--line))}
+.qstat{display:block;width:max-content;margin-top:8px;font:600 11px/1 var(--mono);padding:5px 8px;border-radius:6px;border:0}
+.qstat.open{background:transparent;box-shadow:inset 0 0 0 1.5px var(--q);color:var(--q)}
+.qstat.done{background:var(--ans);color:#fff;cursor:pointer}.qstat.done:hover{filter:brightness(1.1)}
+.qref{display:block;border:0;background:none;padding:0 0 5px;margin:0;font:13px/1.4 var(--sans);color:var(--mute);cursor:pointer;text-align:left}
+.qref:hover{color:var(--ink);text-decoration:underline}
+.kind{font:700 10px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;display:block;margin-bottom:4px}
+.ev.important .kind{color:var(--imp)}.ev.question .kind{color:var(--q)}.ev.answer .kind{color:var(--ans)}
+.loc{font:12px/22px var(--mono);color:var(--mute);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.chip{font:12px/1 var(--mono);padding:5px 8px;border-radius:999px;background:var(--chip);color:var(--mute)}
+.chip b{font-weight:700;color:var(--ink)}
+.chip.nf{background:var(--nfbg);color:var(--nf)}.chip.nf.err{background:var(--failbg);color:var(--fail)}
+.end{font:12px var(--mono);color:var(--faint);padding:8px 0 0 98px}
+.flash .card,.flash h3,.flash .loc{animation:flash 1.4s ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 5px color-mix(in srgb,var(--note) 70%,transparent)}100%{box-shadow:0 0 0 5px transparent}}
+@media (max-width:640px){.ev{grid-template-columns:56px 24px 1fr}.events::before{left:67px}.end{padding-left:80px}}
+"""
+
+VIEW_JS = r"""(function(){"use strict";
+const D=JSON.parse(document.getElementById("wl-data").textContent);
+const LOG=D.log,FILE=D.file,MADE=D.made,METHODS=D.methods||"";
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const PRIV="[private command not logged]";
+const fmt=s=>s<60?s+"s":s<3600?Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s":Math.floor(s/3600)+"h "+String(Math.floor(s%3600/60)).padStart(2,"0")+"m";
+const isFail=e=>e.t==="cmd"&&e.rc!==null&&e.rc!==0;
+const KINDLBL={important:"Important",question:"Question / to do",answer:"Answer"};
+const app=document.getElementById("app");
+// sessions
+const sessions=[];let cur=null;
+for(const e of LOG){
+  if(e.t==="on"){cur={date:e.date,host:e.host,dir:e.dir,events:[],end:null};sessions.push(cur);continue}
+  if(!cur){cur={date:"",host:"",dir:"",events:[],end:null};sessions.push(cur)}
+  if(e.t==="off"){cur.end=e;cur=null;continue}
+  cur.events.push(e)}
+const all=sessions.flatMap(s=>s.events);
+const cmds=all.filter(e=>e.t==="cmd"&&e.cmd!==PRIV),fails=cmds.filter(isFail);
+const notes=all.filter(e=>e.t==="note"&&e.kind!=="heading"),openQ=notes.filter(e=>e.kind==="question"&&e.a==null);
+const total=cmds.reduce((a,e)=>a+(e.s||0),0),maxS=Math.max(1,...cmds.map(e=>e.s||0));
+// header
+const brand=el("div","brand");brand.append(el("i"),document.createTextNode("worklog"));
+const back=el("a",null,"All logs →");back.href="./index.html";brand.append(back);
+app.append(brand,el("h1",null,FILE));
+const first=sessions.find(s=>s.date);
+app.append(el("div","meta",[first&&first.date,first&&first.host].filter(Boolean).join("  ·  ")+(sessions.length?"  ·  "+sessions.length+" session"+(sessions.length>1?"s":""):"")));
+const stats=el("div","stats");
+[[cmds.length,"commands",""],[notes.length,openQ.length?"notes · "+openQ.length+" open question"+(openQ.length>1?"s":""):"notes","note"],[fails.length,"failed",fails.length?"fail":""],[fmt(total),"time in commands",""],[sessions.length,"sessions",""]]
+.forEach(([v,l,c])=>{const s=el("div","stat "+c);s.append(el("b",null,String(v)),el("span",null,l));stats.append(s)});
+app.append(stats);
+// strip
+const nodes=new Map();
+function jump(e){setFilter("all");q.value="";apply();const n=nodes.get(e);if(n){n.scrollIntoView({behavior:"smooth",block:"center"});n.classList.remove("flash");void n.offsetWidth;n.classList.add("flash")}}
+if(all.length){const strip=el("div","box strip");
+  sessions.forEach((s,i)=>{const row=el("div","strow");row.append(el("span","lbl",(s.date||"").slice(11,16)||"session "+(i+1)));
+    const t=el("div","ticks");
+    s.events.forEach(e=>{let k;
+      if(e.t==="note"){if(e.kind==="heading")return;k=e.kind}
+      else if(e.t==="ctx"){if(e.kind!=="nextflow")return;k="nf"}
+      else k=e.cmd===PRIV?"priv":e.rc===null?"unk":e.rc?"fail":"";
+      const b=el("button","tick "+k);
+      b.title=e.time+"  "+(e.t==="note"?e.text:e.t==="ctx"?"nextflow "+e.text:e.cmd)+(e.t==="cmd"&&e.dur?"   ("+(e.rc?"exit "+e.rc+", ":"")+e.dur+")":"");
+      b.onclick=()=>jump(e);t.append(b)});
+    row.append(t);strip.append(row)});
+  app.append(strip)}
+// bar
+const bar=el("div","bar"),seg=el("div","seg");let mode="all";const btns={};
+[["all","All"],["notes","Notes"],["important","Important"],["questions","Questions"],["fail","Failures"]].forEach(([k,l])=>{const b=el("button",null,l);b.onclick=()=>setFilter(k);btns[k]=b;seg.append(b)});
+const q=el("input");q.type="search";q.placeholder="Search commands and notes…";q.oninput=apply;
+bar.append(seg,q);
+let panel=null;
+if(METHODS){const mb=el("button","btn","Methods draft");bar.append(mb);
+  panel=el("div","box panel");panel.hidden=true;panel.append(md(METHODS));
+  const cp=el("button","copy","Copy Markdown");cp.onclick=()=>copy(METHODS,cp,"Copy Markdown");panel.append(cp);
+  mb.onclick=()=>{panel.hidden=!panel.hidden;mb.classList.toggle("on",!panel.hidden)}}
+app.append(bar);if(panel)app.append(panel);
+// timeline
+const list=el("div");app.append(list);const secNodes=[];
+sessions.forEach((s,i)=>{const sec=el("section","session"),h=el("div","shead");
+  h.append(el("h2",null,s.date?"Session "+(i+1)+" · "+s.date.slice(0,10):"Session "+(i+1)));
+  const span=s.date?(s.date.slice(11,16)+" → "+(s.end?s.end.date.slice(11,16):"…")):"";
+  h.append(el("span","m",[span,s.host,s.dir].filter(Boolean).join("  ·  ")));sec.append(h);
+  const evs=el("div","events");
+  s.events.forEach(e=>{let row;
+    if(e.t==="ctx"){row=el("div","ev ctx "+e.kind);const loc=el("div","loc");
+      if(e.kind==="in")loc.append(document.createTextNode("in "+e.text));
+      else{const c=el("span","chip"+(e.kind==="nextflow"?" nf"+(/· ERR/.test(e.text)?" err":""):""));c.append(el("b",null,e.kind+" "),document.createTextNode(e.text));loc.append(c)}
+      row.append(el("div","time",e.time),el("div","dot"),loc)}
+    else if(e.t==="note"&&e.kind==="heading"){row=el("div","ev heading");row.append(el("div","time",e.time),el("div","dot"),el("h3",null,e.text))}
+    else if(e.t==="note"){row=el("div","ev note "+e.kind);const c=el("div","card");
+      if(KINDLBL[e.kind])c.append(el("span","kind",KINDLBL[e.kind]));
+      if(e.kind==="answer"&&e.q!=null){const q=LOG[e.q],r=el("button","qref","↳ "+(q.text.length>110?q.text.slice(0,110)+"…":q.text));r.title="Go to the question";r.onclick=()=>jump(q);c.append(r)}
+      c.append(document.createTextNode(e.text));
+      if(e.kind==="question"){if(e.a!=null){const a=LOG[e.a],b=el("button","qstat done","✓ answered "+(a.day&&a.day!==e.day?a.day.slice(5)+" ":"")+a.time.slice(0,5)+" ↓");b.title="Go to the answer";b.onclick=()=>jump(a);c.append(b)}
+        else c.append(el("span","qstat open","open"))}
+      row.append(el("div","time",e.time),el("div","dot"),c)}
+    else if(e.cmd===PRIV){row=el("div","ev priv");row.append(el("div","time",e.time),el("div","dot"),el("div","loc","private command — not logged"))}
+    else{const k=e.rc===null?"unk":e.rc?"fail":"ok";row=el("div","ev "+k);
+      const card=el("div","card");card.append(el("pre","cmd",e.cmd));
+      const foot=el("div","foot");foot.append(el("span","pill",e.rc===null?"no result":e.rc?"✗ exit "+e.rc+" · "+e.dur:"✓ "+e.dur));
+      const db=el("div","dbar"),fill=el("i");fill.style.width=e.rc===null?"0":Math.max(1.5,100*Math.log1p(e.s)/Math.log1p(maxS))+"%";
+      db.append(fill);foot.append(db);card.append(foot);
+      const cp=el("button","copy","copy");cp.onclick=()=>copy(e.cmd,cp,"copy");card.append(cp);
+      row.append(el("div","time",e.time),el("div","dot"),card)}
+    row.id="e"+e.i;row._e=e;nodes.set(e,row);evs.append(row)});
+  sec.append(evs);
+  if(s.end)sec.append(el("div","end",(s.end.how==="OFF"?"■ stopped ":"■ shell closed ")+s.end.date.slice(11,19)));
+  list.append(sec);secNodes.push(sec)});
+const empty=el("div","empty","Nothing matches.");empty.hidden=true;list.append(empty);
+if(!all.length)list.prepend(el("div","empty","This log is empty so far."));
+function copy(t,b,label){const done=()=>{b.textContent="Copied";setTimeout(()=>b.textContent=label,1200)};
+  const fb=()=>{const a=el("textarea");a.value=t;document.body.append(a);a.select();try{document.execCommand("copy");done()}catch(_){}a.remove()};
+  if(navigator.clipboard)navigator.clipboard.writeText(t).then(done,fb);else fb()}
+function setFilter(k){mode=k;for(const b in btns)btns[b].classList.toggle("on",b===k);apply()}
+function apply(){const term=q.value.trim().toLowerCase();let any=false;
+  secNodes.forEach(sec=>{let vis=0;
+    sec.querySelectorAll(".ev").forEach(r=>{const e=r._e;let show=true;
+      if(mode==="notes")show=e.t==="note";
+      if(mode==="important")show=e.t==="note"&&e.kind==="important";
+      if(mode==="questions")show=e.t==="note"&&(e.kind==="question"||e.kind==="answer");
+      if(mode==="fail")show=isFail(e);
+      if(term)show=show&&(e.t==="cmd"||e.t==="note")&&((e.cmd||e.text||"").toLowerCase().includes(term));
+      if(e.t==="ctx"&&(mode!=="all"||term))show=false;
+      r.hidden=!show;if(show&&e.t!=="ctx")vis++});
+    sec.hidden=!vis&&(mode!=="all"||!!term);if(!sec.hidden)any=true});
+  empty.hidden=any||!all.length}
+function md(src){const root=el("div","md"),L=src.split("\n");let i=0,ul=null;
+  const inl=(p,t)=>{t.split("`").forEach((x,k)=>{if(!x)return;if(k%2)p.append(el("code",null,x));
+    else x.split("**").forEach((y,j)=>{if(y)p.append(j%2?el("strong",null,y):document.createTextNode(y))})});return p};
+  while(i<L.length){const s=L[i];let m;
+    if(s.startsWith("|")){const tb=el("table");let r=0;
+      while(i<L.length&&L[i].startsWith("|")){const row=L[i++];if(/^\|[\s:|-]+\|$/.test(row))continue;
+        const tr=el("tr");row.replace(/\\\|/g,"\u0000").replace(/^\||\|$/g,"").split("|").forEach(c=>tr.append(inl(el(r?"td":"th"),c.replace(/\u0000/g,"|").trim())));
+        tb.append(tr);r++}root.append(tb);ul=null;continue}
+    if((m=s.match(/^(#{1,3}) (.*)/))){root.append(inl(el("h"+Math.min(4,m[1].length+2)),m[2]));ul=null}
+    else if((m=s.match(/^[-*] (.*)/))){if(!ul){ul=el("ul");root.append(ul)}ul.append(inl(el("li"),m[1]))}
+    else if((m=s.match(/^> ?(.*)/))){root.append(inl(el("blockquote"),m[1]));ul=null}
+    else if(s.trim()===""){ul=null}
+    else{root.append(inl(el("p"),s.replace(/^_(.*)_$/,"$1")));ul=null}
+    i++}
+  return root}
+setFilter("all");
+app.append(el("footer",null,"Made by worklog from "+FILE+" · "+MADE));
+const h=location.hash.match(/^#e(\d+)$/);if(h){const e=LOG[+h[1]];if(e&&nodes.get(e))setTimeout(()=>jump(e),60)}
+})();"""
+
+INDEX_CSS = r"""
+.cal{overflow-x:auto;padding:16px 18px}
+.calgrid{display:grid;grid-template-columns:28px auto;gap:4px 6px;width:max-content}
+.months{display:grid;grid-auto-flow:column;grid-auto-columns:13px;gap:3px;font:11px var(--mono);color:var(--faint);height:14px}
+.wdays{display:grid;grid-template-rows:repeat(7,13px);gap:3px;font:10px/13px var(--mono);color:var(--faint)}
+.cells{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,13px);grid-auto-columns:13px;gap:3px}
+.d{width:13px;height:13px;border-radius:3px;background:var(--chip);border:0;padding:0;cursor:default}
+.d.l1{background:color-mix(in srgb,var(--ok) 30%,var(--chip))}.d.l2{background:color-mix(in srgb,var(--ok) 55%,var(--chip))}
+.d.l3{background:color-mix(in srgb,var(--ok) 80%,var(--chip))}.d.l4{background:var(--ok)}
+.d.act{cursor:pointer}.d.act:hover{outline:2px solid var(--ink);outline-offset:1px}
+.d.sel{outline:2px solid var(--fail);outline-offset:1px}.d.out{visibility:hidden}
+.d.hasf{box-shadow:inset 0 -3px 0 var(--fail)}
+.legend{display:flex;gap:4px;align-items:center;justify-content:flex-end;font-size:12px;color:var(--mute);margin-top:10px}
+.legend .d{display:inline-block}
+.dayfilter{display:inline-flex;gap:8px;align-items:center;font-size:13px;background:var(--chip);border-radius:999px;padding:4px 6px 4px 12px}
+.dayfilter button{border:0;background:var(--card);border-radius:999px;cursor:pointer;color:var(--mute);font:600 12px var(--sans);padding:2px 8px}
+.results{display:flex;flex-direction:column;gap:6px;margin:6px 0 20px}
+.res{display:grid;grid-template-columns:150px 1fr;gap:12px;align-items:baseline;padding:9px 12px;text-decoration:none}
+.res:hover{border-color:var(--faint)}
+.res .w{font:12px var(--mono);color:var(--faint)}.res .w b{display:block;color:var(--mute);font-weight:600}
+.res .x{font:13px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word}
+.res.note .x,.res.important .x,.res.question .x,.res.answer .x,.res.heading .x{font:14px/1.5 var(--sans)}
+.res .k{font:700 10px var(--mono);text-transform:uppercase;letter-spacing:.06em;margin-right:6px}
+.res.fail .k{color:var(--fail)}.res.note .k{color:var(--note)}.res.important .k{color:var(--imp)}.res.question .k{color:var(--q)}.res.answer .k{color:var(--ans)}.res.cmd .k{color:var(--ok)}
+mark{background:color-mix(in srgb,var(--note) 45%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+h2.sec{font:650 16px var(--sans);margin:28px 0 10px}
+.logs{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px}
+.lg{display:block;text-decoration:none;padding:14px 16px;transition:border-color .15s}
+.lg:hover{border-color:var(--faint)}
+.lg b{display:block;font:650 15px var(--sans);word-break:break-all}.lg .r{font-size:12px;color:var(--mute);margin:2px 0 10px}
+.lg .cs{display:flex;gap:6px;flex-wrap:wrap}.lg .cs span{font:12px/1 var(--mono);padding:5px 7px;border-radius:6px;background:var(--chip);color:var(--mute)}
+.lg .cs span.f{background:var(--failbg);color:var(--fail)}.lg .cs span.n{background:var(--notebg);color:var(--note)}.lg .cs span.q{background:var(--qbg);color:var(--q)}
+"""
+
+INDEX_JS = r"""(function(){"use strict";
+const D=JSON.parse(document.getElementById("wl-data").textContent);
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const fmt=s=>s<60?s+"s":s<3600?Math.floor(s/60)+"m":Math.floor(s/3600)+"h "+String(Math.floor(s%3600/60)).padStart(2,"0")+"m";
+const href=(name,frag)=>"./"+encodeURIComponent(name)+(frag||"");
+const app=document.getElementById("app"),LOGS=D.logs,DAYS=D.days;
+const brand=el("div","brand");brand.append(el("i"),document.createTextNode("worklog"));app.append(brand);
+app.append(el("h1",null,"All logs"));
+const ds=Object.keys(DAYS).sort();
+app.append(el("div","meta",LOGS.length+" log"+(LOGS.length===1?"":"s")+" in "+D.folder+(ds.length?"  ·  "+ds[0]+" → "+ds[ds.length-1]:"")));
+const sum=k=>LOGS.reduce((a,l)=>a+(l[k]||0),0);
+const stats=el("div","stats");
+[[LOGS.length,"logs",""],[ds.length,"active days",""],[sum("cmds"),"commands",""],[sum("notes"),"notes","note"],[sum("openq"),"open questions",sum("openq")?"q":""],[sum("fails"),"failed",sum("fails")?"fail":""],[fmt(sum("secs")),"time in commands",""]]
+.forEach(([v,l,c])=>{const s=el("div","stat "+c);s.append(el("b",null,String(v)),el("span",null,l));stats.append(s)});
+app.append(stats);
+// calendar: 53 weeks ending this week
+const P=s=>{const[a,b,c]=s.split("-").map(Number);return new Date(Date.UTC(a,b-1,c))};
+const iso=d=>d.toISOString().slice(0,10);
+let end=P(D.today);if(ds.length&&P(ds[ds.length-1])>end)end=P(ds[ds.length-1]);
+const start=new Date(end);start.setUTCDate(start.getUTCDate()-start.getUTCDay()-52*7);
+const lv=c=>c<=0?0:c<5?1:c<15?2:c<40?3:4;
+let selDay=null;
+const cal=el("div","box cal"),grid=el("div","calgrid"),months=el("div","months"),wd=el("div","wdays"),cells=el("div","cells");
+["","Mon","","Wed","","Fri",""].forEach(x=>wd.append(el("span",null,x)));
+const dayBtns={};let lastMonth=-1,col=0;
+for(let d=new Date(start);d<=end||d.getUTCDay()!==0;d.setUTCDate(d.getUTCDate()+1)){
+  const k=iso(d),r=DAYS[k];
+  if(d.getUTCDay()===0){const m=d.getUTCMonth();const lab=el("span",null,m!==lastMonth&&d.getUTCDate()<=7?d.toLocaleString("en",{month:"short",timeZone:"UTC"}):"");months.append(lab);if(lab.textContent)lastMonth=m;col++}
+  const b=el("button","d"+(d>end?" out":"")+(r?" act l"+Math.max(1,lv(r.c))+(r.f?" hasf":""):""));
+  b.title=k+(r?"  ·  "+r.c+" commands, "+r.n+" notes"+(r.f?", "+r.f+" failed":"")+"\n"+r.logs.map(i=>LOGS[i].name).join(", "):"  ·  no activity");
+  if(r)b.onclick=()=>{selDay=selDay===k?null:k;update()};
+  dayBtns[k]=b;cells.append(b)}
+grid.append(el("span"),months,wd,cells);cal.append(grid);
+const lg=el("div","legend");lg.append(document.createTextNode("Less"));[0,1,2,3,4].forEach(i=>lg.append(el("span","d"+(i?" l"+i:""))));lg.append(document.createTextNode("More · red underline = a failure that day"));
+cal.append(lg);app.append(cal);
+// search
+const bar=el("div","bar"),q=el("input");q.type="search";q.placeholder="Search every command and note…";q.oninput=update;
+const df=el("span","dayfilter");df.hidden=true;bar.append(q,df);app.append(bar);
+const results=el("div","results");app.append(results);
+const logsHead=el("h2","sec","Logs"),logs=el("div","logs");app.append(logsHead,logs);
+const KL={cmd:"cmd",fail:"failed",note:"note",heading:"section",important:"important",question:"question",answer:"answer"};
+function hl(parent,text,term){if(!term){parent.textContent=text;return}
+  const lo=text.toLowerCase();let i=0,j;while((j=lo.indexOf(term,i))>=0){parent.append(document.createTextNode(text.slice(i,j)),el("mark",null,text.slice(j,j+term.length)));i=j+term.length}
+  parent.append(document.createTextNode(text.slice(i)))}
+function update(){
+  for(const k in dayBtns)dayBtns[k].classList.toggle("sel",k===selDay);
+  df.textContent="";df.hidden=!selDay;
+  if(selDay){df.append(document.createTextNode(selDay));const x=el("button",null,"clear");x.onclick=()=>{selDay=null;update()};df.append(x)}
+  const term=q.value.trim().toLowerCase();results.textContent="";
+  if(term.length>=2||selDay){
+    const hits=D.items.filter(it=>(!selDay||it[2]===selDay)&&(term.length<2||it[5].toLowerCase().includes(term)));
+    hits.slice(0,150).forEach(it=>{const l=LOGS[it[0]];const a=el("a","box res "+it[4]);a.href=href(l.html,"#e"+it[1]);
+      const w=el("span","w");w.append(el("b",null,it[2]+" "+it[3].slice(0,5)),document.createTextNode(l.name));
+      const x=el("span","x");x.append(el("span","k",KL[it[4]]||it[4]));const t=el("span");hl(t,it[5],term.length>=2?term:"");x.append(t);
+      a.append(w,x);results.append(a)});
+    if(!hits.length)results.append(el("div","empty","Nothing matches."));
+    else if(hits.length>150)results.append(el("div","meta",hits.length-150+" more — narrow the search"))}
+  logs.textContent="";
+  const shown=LOGS.map((l,i)=>[l,i]).filter(([l,i])=>!selDay||(DAYS[selDay]&&DAYS[selDay].logs.includes(i)))
+    .sort((a,b)=>(b[0].last||"").localeCompare(a[0].last||""));
+  logsHead.textContent=selDay?"Logs on "+selDay:"Logs";
+  shown.forEach(([l])=>{const a=el("a","box lg");a.href=href(l.html);a.append(el("b",null,l.name));
+    a.append(el("div","r",(l.first?l.first+(l.last&&l.last!==l.first?" → "+l.last:""):"no dates")+"  ·  "+l.sessions+" session"+(l.sessions===1?"":"s")));
+    const cs=el("div","cs");cs.append(el("span",null,l.cmds+" cmds"));if(l.notes)cs.append(el("span","n",l.notes+" notes"));if(l.openq)cs.append(el("span","q",l.openq+" open ?"));
+    if(l.fails)cs.append(el("span","f",l.fails+" failed"));if(l.secs)cs.append(el("span",null,fmt(l.secs)));a.append(cs);logs.append(a)});
+  if(!LOGS.length)logs.append(el("div","empty","No logs yet. Start one with: worklog on"))}
+update();
+app.append(el("footer",null,"Made by worklog "+D.version+" · "+D.made));
+})();"""
+
+
+# --------------------------------------------------------------------------
+# Command line
+# --------------------------------------------------------------------------
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="worklog-render", description="Render worklog logs.")
+    ap.add_argument("--version", action="version", version="worklog-render " + __version__)
+    sub = ap.add_subparsers(dest="cmd")
+    v = sub.add_parser("view", help="one log as an HTML timeline")
+    v.add_argument("log")
+    v.add_argument("-o", "--out")
+    ix = sub.add_parser("index", help="index page for every *.log in a folder")
+    ix.add_argument("folder")
+    ix.add_argument("-o", "--out")
+    ix.add_argument("--no-pages", action="store_true", help="don't (re)build each log's timeline page")
+    m = sub.add_parser("methods", help="draft Methods section (Markdown)")
+    m.add_argument("logs", nargs="+")
+    m.add_argument("-o", "--out")
+    a = ap.parse_args(argv)
+    if a.cmd == "view":
+        if not os.path.isfile(a.log):
+            sys.exit("worklog-render: no such log: " + a.log)
+        print(render_view(a.log, a.out))
+    elif a.cmd == "index":
+        if not os.path.isdir(a.folder):
+            sys.exit("worklog-render: no such folder: " + a.folder)
+        print(render_index(a.folder, a.out, pages=not a.no_pages))
+    elif a.cmd == "methods":
+        for p in a.logs:
+            if not os.path.isfile(p):
+                sys.exit("worklog-render: no such log: " + p)
+        text = methods_markdown([parse_log(p) for p in a.logs])
+        if a.out:
+            write_private(a.out, text)
+            print(os.path.abspath(a.out))
+        else:
+            sys.stdout.write(text)
+    else:
+        ap.print_help()
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

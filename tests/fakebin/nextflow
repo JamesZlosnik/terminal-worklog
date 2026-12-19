@@ -1,0 +1,8 @@
+#!/bin/sh
+# Test stand-in for Nextflow: appends a line to .nextflow/history like the real tool.
+status=OK; rc=0
+case "$*" in *fail*) status=ERR; rc=1;; esac
+mkdir -p .nextflow
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%d %H:%M:%S.%N')" "1s" "happy_turing" "$status" "abc123" \
+  "11111111-2222-3333-4444-555555555555" "nextflow $*" >> .nextflow/history
+exit $rc

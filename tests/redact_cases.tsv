@@ -1,0 +1,21 @@
+# input<TAB>expected (a lone - means: unchanged). Both shells must agree.
+export NCBI_API_KEY=abc123def456	export NCBI_API_KEY=[REDACTED]
+export GITHUB_TOKEN="ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"	export GITHUB_TOKEN=[REDACTED]
+curl -H "Authorization: Bearer eyJhbGciOi.xyz" https://api.example.org/x?access_token=QQQ&n=2	curl -H "Authorization: Bearer [REDACTED]" https://api.example.org/x?access_token=[REDACTED]&n=2
+curl -u alice:hunter2 https://example.org	curl -u alice:[REDACTED] https://example.org
+git clone https://alice:glpat-XXXXXXXXXXXXXXXXXXXX@gitlab.com/lab/repo.git	git clone https://alice:[REDACTED]@gitlab.com/lab/repo.git
+mysql --password=s3cret -u root	mysql --password=[REDACTED] -u root
+tool --api-key KEY123 --threads 8	tool --api-key [REDACTED] --threads 8
+aws configure set aws_secret_access_key wJalrXUtnFEMI/K7MDENG	aws configure set aws_secret_access_key [REDACTED]
+echo AKIAIOSFODNN7EXAMPLE	echo [REDACTED]
+export PASSWORD="a b c" && run	export PASSWORD=[REDACTED] && run
+llm --key sk-abcdefghijklmnopqrstuvwx	llm --key [REDACTED]
+curl -d token=xoxb-1234-abcd https://slack.example	curl -d token=[REDACTED] https://slack.example
+post xoxb-1234-abcd	post [REDACTED]
+db --Password Hunter2	db --Password [REDACTED]
+nextflow run nf-core/mag -profile docker --input samples.csv --outdir results -resume	-
+samtools sort -@ 8 -o out.bam --write-index in.bam	-
+kraken2 --db k2_standard --threads 16 --report r.txt --paired R1.fq.gz R2.fq.gz	-
+sort -t, -k2 file.csv	-
+Rscript -e "x <- 1; print(x)"	-
+echo the tokenizer step is slow	-

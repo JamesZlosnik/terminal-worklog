@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-/qAmkZaiVX9vLx82uXTLikiyHZWgyQVnDfg6N6O2Fsw='; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="worklog 2.1.0">
+<title>amr-survey.log · worklog</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1c1c1e;--mute:#6f6e6a;--faint:#a9a7a0;--line:#e4e1d8;--chip:#eeebe3;
+--ok:#2f9a6a;--okbg:#e6f4ec;--fail:#d4433a;--failbg:#fbe9e7;--note:#d9a400;--notebg:#fff7dc;--unk:#9a9890;
+--imp:#e8590c;--impbg:#fff0e6;--q:#3b6fd4;--qbg:#eaf0fc;--ans:#1f8a5b;--ansbg:#e4f3ea;--nf:#0f8b8d;--nfbg:#e3f4f4;
+--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#131313;--card:#1c1c1c;--ink:#ececea;--mute:#9b9a95;--faint:#62615d;--line:#2c2b29;--chip:#252523;
+--ok:#4cc38a;--okbg:#14291f;--fail:#ff6d62;--failbg:#33191a;--note:#f2c23d;--notebg:#2a2412;--unk:#77756f;
+--imp:#ff8a3d;--impbg:#33210f;--q:#7aa2ff;--qbg:#18213a;--ans:#4cc38a;--ansbg:#13281d;--nf:#3cc7c9;--nfbg:#112a2b}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:inherit}
+.wrap{max-width:960px;margin:0 auto;padding:40px 24px 80px}
+.brand{font:600 12px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--fail);display:flex;align-items:center;gap:8px}
+.brand i{width:9px;height:9px;border-radius:50%;background:var(--fail);display:inline-block}
+.brand a{text-decoration:none;color:var(--mute);margin-left:auto;letter-spacing:0;text-transform:none;font:500 13px var(--sans)}
+.brand a:hover{color:var(--ink)}
+h1{font:650 30px/1.15 var(--sans);letter-spacing:-.02em;margin:10px 0 4px;word-break:break-all}
+.meta{color:var(--mute);font-size:13px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:26px 0 18px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.stat b{display:block;font:650 24px/1.1 var(--sans);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat span{font-size:12px;color:var(--mute)}
+.stat.fail b{color:var(--fail)} .stat.note b{color:var(--note)} .stat.q b{color:var(--q)}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.bar{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;padding:12px 0;margin-top:14px;flex-wrap:wrap;
+background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.seg{display:flex;background:var(--chip);border-radius:9px;padding:3px}
+.seg button,.btn{border:0;background:none;font:500 13px var(--sans);color:var(--mute);padding:5px 12px;border-radius:7px;cursor:pointer}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.btn{background:var(--chip);border-radius:9px;padding:8px 12px}.btn.on{background:var(--ink);color:var(--bg)}
+.bar input{flex:1;min-width:180px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:9px;padding:7px 12px;font:14px var(--sans)}
+.bar input:focus{outline:2px solid color-mix(in srgb,var(--fail) 40%,transparent);outline-offset:-1px}
+.empty{color:var(--mute);text-align:center;padding:40px}
+footer{margin-top:40px;color:var(--faint);font-size:12px;text-align:center}
+.md{font-size:15px;line-height:1.6}.md h3{font:650 20px var(--sans);margin:4px 0 10px}.md h4{font:650 15px var(--sans);margin:18px 0 6px}
+.md blockquote{margin:0 0 12px;padding:8px 12px;border-left:3px solid var(--note);background:var(--notebg);border-radius:6px;color:var(--ink);font-size:14px}
+.md code{font:12.5px var(--mono);background:var(--chip);padding:1px 5px;border-radius:4px}
+.md table{border-collapse:collapse;width:100%;font-size:13px;margin:6px 0}.md th,.md td{border-bottom:1px solid var(--line);text-align:left;padding:6px 8px;vertical-align:top}
+.md th{color:var(--mute);font-weight:600}.md ul{padding-left:20px;margin:6px 0}.md p{margin:6px 0}
+
+.strip{display:flex;flex-direction:column;gap:8px}
+.strow{display:flex;align-items:center;gap:10px}
+.strow .lbl{font:12px var(--mono);color:var(--mute);width:84px;flex:none}
+.ticks{display:flex;flex-wrap:wrap;gap:3px}
+.tick{width:11px;height:11px;border-radius:3px;background:var(--ok);opacity:.85;cursor:pointer;border:0;padding:0}
+.tick.fail{background:var(--fail);opacity:1}.tick.unk{background:var(--unk)}
+.tick.note{background:var(--note);border-radius:50%;opacity:1}.tick.important{background:var(--imp);border-radius:50%;opacity:1}
+.tick.question{background:var(--q);border-radius:50%;opacity:1}.tick.answer{background:var(--ans);border-radius:50%;opacity:1}.tick.nf{background:var(--nf);transform:rotate(45deg) scale(.8);opacity:1}
+.tick.priv{background:transparent;box-shadow:inset 0 0 0 1.5px var(--faint)}
+.tick:hover{filter:brightness(1.15);outline:2px solid var(--line)}
+.panel{margin-top:14px;padding:18px 22px;position:relative}
+.panel .copy{position:absolute;top:14px;right:14px;opacity:1}
+.session{margin-top:26px}
+.shead{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.shead h2{font:650 16px var(--sans);margin:0}.shead .m{font-size:13px;color:var(--mute)}
+.events{position:relative}
+.events::before{content:"";position:absolute;left:83px;top:8px;bottom:8px;width:2px;background:var(--line);border-radius:2px}
+.ev{display:grid;grid-template-columns:70px 28px 1fr;align-items:start;padding:5px 0}
+.ev .time{font:12px/22px var(--mono);color:var(--faint);text-align:right;padding-right:4px;font-variant-numeric:tabular-nums}
+.ev .dot{width:10px;height:10px;border-radius:50%;margin:6px 0 0 9px;background:var(--ok);box-shadow:0 0 0 3px var(--bg);position:relative;z-index:1}
+.ev.fail .dot{background:var(--fail)}.ev.unk .dot{background:var(--unk)}
+.ev.note .dot{background:var(--note);width:12px;height:12px;margin:6px 0 0 8px;transform:rotate(45deg);border-radius:2px}
+.ev.important .dot{background:var(--imp)}.ev.question .dot{background:var(--q)}.ev.answer .dot{background:var(--ans)}
+.ev.ctx .dot,.ev.priv .dot{background:var(--bg);box-shadow:inset 0 0 0 2px var(--faint),0 0 0 3px var(--bg)}
+.ev.ctx.nextflow .dot{box-shadow:inset 0 0 0 2px var(--nf),0 0 0 3px var(--bg)}
+.ev.heading{padding:18px 0 6px}.ev.heading .dot{width:14px;height:4px;border-radius:2px;margin:10px 0 0 7px;background:var(--ink)}
+.ev.heading h3{margin:0;font:650 19px/1.3 var(--sans);letter-spacing:-.01em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:0;position:relative}
+.ev.fail .card{border-color:color-mix(in srgb,var(--fail) 45%,var(--line));background:var(--failbg)}
+.cmd{font:13px/1.55 var(--mono);white-space:pre-wrap;word-break:break-word;margin:0;padding-right:54px}
+.cmd::before{content:"$ ";color:var(--faint)}
+.foot{display:flex;align-items:center;gap:10px;margin-top:6px}
+.pill{font:600 11px/1 var(--mono);padding:4px 7px;border-radius:6px;background:var(--okbg);color:var(--ok);white-space:nowrap}
+.ev.fail .pill{background:var(--fail);color:#fff}.ev.unk .pill{background:var(--chip);color:var(--mute)}
+.dbar{flex:1;height:4px;background:var(--chip);border-radius:3px;overflow:hidden}
+.dbar i{display:block;height:100%;background:var(--ok);border-radius:3px;opacity:.7}.ev.fail .dbar i{background:var(--fail)}
+.copy{position:absolute;top:7px;right:8px;border:1px solid var(--line);background:var(--card);color:var(--mute);font:500 11px var(--sans);
+padding:3px 7px;border-radius:6px;cursor:pointer;opacity:0;transition:opacity .15s}
+.card:hover .copy,.copy:focus{opacity:1}
+.ev.note .card{background:var(--notebg);border-color:color-mix(in srgb,var(--note) 40%,var(--line));font-size:16px;line-height:1.45;padding:10px 14px;white-space:pre-wrap}
+.ev.important .card{background:var(--impbg);border-color:color-mix(in srgb,var(--imp) 45%,var(--line))}
+.ev.question .card{background:var(--qbg);border-color:color-mix(in srgb,var(--q) 45%,var(--line))}
+.ev.answer .card{background:var(--ansbg);border-color:color-mix(in srgb,var(--ans) 45%,var(--line))}
+.qstat{display:block;width:max-content;margin-top:8px;font:600 11px/1 var(--mono);padding:5px 8px;border-radius:6px;border:0}
+.qstat.open{background:transparent;box-shadow:inset 0 0 0 1.5px var(--q);color:var(--q)}
+.qstat.done{background:var(--ans);color:#fff;cursor:pointer}.qstat.done:hover{filter:brightness(1.1)}
+.qref{display:block;border:0;background:none;padding:0 0 5px;margin:0;font:13px/1.4 var(--sans);color:var(--mute);cursor:pointer;text-align:left}
+.qref:hover{color:var(--ink);text-decoration:underline}
+.kind{font:700 10px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;display:block;margin-bottom:4px}
+.ev.important .kind{color:var(--imp)}.ev.question .kind{color:var(--q)}.ev.answer .kind{color:var(--ans)}
+.loc{font:12px/22px var(--mono);color:var(--mute);display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.chip{font:12px/1 var(--mono);padding:5px 8px;border-radius:999px;background:var(--chip);color:var(--mute)}
+.chip b{font-weight:700;color:var(--ink)}
+.chip.nf{background:var(--nfbg);color:var(--nf)}.chip.nf.err{background:var(--failbg);color:var(--fail)}
+.end{font:12px var(--mono);color:var(--faint);padding:8px 0 0 98px}
+.flash .card,.flash h3,.flash .loc{animation:flash 1.4s ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 5px color-mix(in srgb,var(--note) 70%,transparent)}100%{box-shadow:0 0 0 5px transparent}}
+@media (max-width:640px){.ev{grid-template-columns:56px 24px 1fr}.events::before{left:67px}.end{padding-left:80px}}
+</style></head>
+<body><div class="wrap" id="app"></div>
+<script type="application/json" id="wl-data">{"file":"amr-survey.log","made":"2026-12-17 18:03:43","version":"2.1.0","log":[{"t":"on","date":"2026-12-15 09:02:11","day":"2026-12-15","host":"mbp","dir":"~/projects/amr-survey","i":0},{"t":"ctx","time":"09:02:11","kind":"env","text":"conda: amr-qc","day":"2026-12-15","i":1},{"t":"ctx","time":"09:02:11","kind":"git","text":"amr-survey main@4c1e9a2","day":"2026-12-15","i":2},{"t":"note","time":"09:02:15","kind":"heading","text":"Batch 2: read QC","day":"2026-12-15","i":3},{"t":"note","time":"09:02:40","kind":"note","text":"Sequencing core re-demultiplexed lanes 3–4; re-running QC on all of batch 2","day":"2026-12-15","i":4},{"t":"cmd","time":"09:03:02","cmd":"seqkit stats -j 8 raw/batch2/*.fastq.gz \u003e qc/raw_stats_b2.tsv","day":"2026-12-15","rc":0,"dur":"48s","s":48,"i":5},{"t":"cmd","time":"09:04:10","cmd":"fastqc -t 8 -o qc/raw raw/batch2/*.fastq.gz","day":"2026-12-15","rc":0,"dur":"4m12s","s":252,"i":6},{"t":"cmd","time":"09:08:31","cmd":"multiqc qc/raw -o qc/raw --force","day":"2026-12-15","rc":0,"dur":"21s","s":21,"i":7},{"t":"note","time":"09:09:05","kind":"important","text":"Adapter content high in S14–S19 (Nextera); trim those with stricter settings","day":"2026-12-15","i":8},{"t":"cmd","time":"09:09:48","cmd":"for s in S14 S15 S16 S17 S18 S19; do\nfastp -i raw/batch2/${s}_R1.fastq.gz -I raw/batch2/${s}_R2.fastq.gz \\\n  -o trim/${s}_R1.fq.gz -O trim/${s}_R2.fq.gz -q 25 -l 50 --detect_adapter_for_pe -w 8\ndone","day":"2026-12-15","rc":0,"dur":"11m38s","s":698,"i":9},{"t":"cmd","time":"09:21:40","cmd":"kraken2 --db ~/db/k2_standard_16gb --threads 16 --paired --report kraken/S14.report trim/S14_R1.fq.gz trim/S14_R2.fq.gz \u003e /dev/null","day":"2026-12-15","rc":0,"dur":"2m51s","s":171,"i":10},{"t":"cmd","time":"09:24:45","cmd":"bracken -d ~/db/k2_standard_16gb -i kraken/S14.report -o kraken/S14.bracken -r 150 -l S","day":"2026-12-15","rc":0,"dur":"3s","s":3,"i":11},{"t":"note","time":"09:25:30","kind":"question","text":"Is 16 GB Kraken DB enough for influent samples, or switch to the full standard DB?","day":"2026-12-15","i":12,"a":17},{"t":"off","date":"2026-12-15 09:31:02","how":"OFF","i":13},{"t":"on","date":"2026-12-16 08:47:30","day":"2026-12-16","host":"mbp","dir":"~/projects/amr-survey","i":14},{"t":"ctx","time":"08:47:30","kind":"git","text":"amr-survey main@4c1e9a2","day":"2026-12-16","i":15},{"t":"note","time":"08:47:35","kind":"heading","text":"Assembly and binning (nf-core/mag)","day":"2026-12-16","i":16},{"t":"note","time":"08:47:50","kind":"answer","text":"Switching to the full standard DB: the 16 GB one left ~12% more influent reads unclassified on S14","day":"2026-12-16","i":17,"q":12},{"t":"cmd","time":"08:48:02","cmd":"export NCBI_API_KEY=[REDACTED]","day":"2026-12-16","rc":0,"dur":"0s","s":0,"i":18},{"t":"cmd","time":"08:48:30","cmd":"nextflow run nf-core/mag -r 3.1.0 -profile docker --input samplesheet_b2.csv --outdir results/mag_b2 --skip_spades --binqc_tool checkm2 -resume","day":"2026-12-16","rc":1,"dur":"2m04s","s":124,"i":19},{"t":"ctx","time":"08:50:34","kind":"nextflow","text":"nostalgic_kare · ERR · session 1f3c9e0a-77b2-4d1e-9c55-2a8e0d6b41f7","day":"2026-12-16","i":20},{"t":"note","time":"08:51:20","kind":"important","text":"MEGAHIT ran out of memory on S17 (exit 137). Raising process memory in conf/custom.config","day":"2026-12-16","i":21},{"t":"cmd","time":"08:52:02","cmd":"nano conf/custom.config","day":"2026-12-16","rc":0,"dur":"1m10s","s":70,"i":22},{"t":"cmd","time":"08:53:30","cmd":"nextflow run nf-core/mag -r 3.1.0 -profile docker -c conf/custom.config --input samplesheet_b2.csv --outdir results/mag_b2 --skip_spades --binqc_tool checkm2 -resume","day":"2026-12-16","rc":0,"dur":"1h47m","s":6420,"i":23},{"t":"ctx","time":"10:40:41","kind":"nextflow","text":"nostalgic_kare · OK · session 1f3c9e0a-77b2-4d1e-9c55-2a8e0d6b41f7","day":"2026-12-16","i":24},{"t":"cmd","time":"10:41:05","cmd":"git add conf/custom.config \u0026\u0026 git commit -m \"Raise MEGAHIT memory for batch 2\"","day":"2026-12-16","rc":0,"dur":"1s","s":1,"i":25},{"t":"ctx","time":"10:41:06","kind":"git","text":"amr-survey main@9b07d35","day":"2026-12-16","i":26},{"t":"off","date":"2026-12-16 10:44:12","how":"OFF","i":27},{"t":"on","date":"2026-12-17 13:40:15","day":"2026-12-17","host":"mbp","dir":"~/projects/amr-survey","i":28},{"t":"ctx","time":"13:40:15","kind":"env","text":"conda: amr-annot","day":"2026-12-17","i":29},{"t":"ctx","time":"13:40:16","kind":"git","text":"amr-survey main@9b07d35","day":"2026-12-17","i":30},{"t":"note","time":"13:40:20","kind":"heading","text":"AMR annotation of MAGs","day":"2026-12-17","i":31},{"t":"ctx","time":"13:40:22","kind":"in","text":"~/projects/amr-survey/results/mag_b2","day":"2026-12-17","i":32},{"t":"cmd","time":"13:40:25","cmd":"ls GenomeBinning/QC/","day":"2026-12-17","rc":0,"dur":"0s","s":0,"i":33},{"t":"note","time":"13:41:05","kind":"note","text":"38 bins total; 21 pass ≥90% completeness / ≤5% contamination (CheckM2)","day":"2026-12-17","i":34},{"t":"cmd","time":"13:42:40","cmd":"abricate --db card --minid 90 --mincov 80 --threads 8 GenomeBinning/MaxBin2/*.fa \u003e ../../amr/card_b2.tsv","day":"2026-12-17","rc":0,"dur":"1m52s","s":112,"i":35},{"t":"cmd","time":"13:44:31","cmd":"amrfinder --plus -n GenomeBinning/MaxBin2/S17.003.fa --threads 8 -o ../../amr/S17.003.amrfinder.tsv","day":"2026-12-17","rc":0,"dur":"2m40s","s":160,"i":36},{"t":"cmd","time":"13:47:51","cmd":"Rscript ../../scripts/plot_amr_heatmap.R ../../amr/card_b2.tsv","day":"2026-12-17","rc":1,"dur":"3s","s":3,"i":37},{"t":"cmd","time":"13:48:20","cmd":"[private command not logged]","day":"2026-12-17","rc":0,"dur":"0s","s":0,"i":38},{"t":"cmd","time":"13:48:42","cmd":"Rscript ../../scripts/plot_amr_heatmap.R --input ../../amr/card_b2.tsv --out ../../figs/amr_b2.pdf","day":"2026-12-17","rc":0,"dur":"9s","s":9,"i":39},{"t":"note","time":"13:49:10","kind":"note","text":"Heatmap looks right. blaTEM and tetM dominate in the influent samples","day":"2026-12-17","i":40},{"t":"note","time":"13:49:40","kind":"question","text":"Check whether S17.003 tetM hit is on a contig edge (possible mis-assembly)","day":"2026-12-17","i":41},{"t":"ctx","time":"13:50:15","kind":"in","text":"~/projects/amr-survey","day":"2026-12-17","i":42},{"t":"cmd","time":"13:50:15","cmd":"git add scripts figs \u0026\u0026 git commit -m \"AMR heatmap for batch 2\"","day":"2026-12-17","rc":0,"dur":"1s","s":1,"i":43},{"t":"ctx","time":"13:50:16","kind":"git","text":"amr-survey main@e51d2f8","day":"2026-12-17","i":44},{"t":"off","date":"2026-12-17 13:52:40","how":"OFF","i":45}],"methods":"# Methods (draft)\n\n\u003e Generated by worklog from amr-survey.log. It covers only commands that finished successfully. Check every sentence, fill in each [version], and delete steps that were not part of the final analysis.\n\n## Methods\n\nSequence files were processed with SeqKit stats [version]. Read quality was assessed with FastQC [version]. Quality-control reports were summarised with MultiQC [version]. Reads were adapter- and quality-trimmed with fastp [version] (`-q 25 -l 50 --detect_adapter_for_pe`). Reads were taxonomically classified with Kraken 2 [version] (`--db k2_standard_16gb --paired`). Taxon abundances were re-estimated with Bracken [version] (`-d k2_standard_16gb -r 150 -l S`). Data were processed with the nf-core/mag pipeline (revision 3.1.0), run with Nextflow [version] (profile docker; custom configuration). Non-default pipeline parameters: `--skip_spades`, `--binqc_tool checkm2`. Antimicrobial resistance genes were identified with ABRicate [version] (`--db card --minid 90 --mincov 80`) and AMRFinderPlus [version] (`--plus`). Downstream analyses used custom R scripts (`plot_amr_heatmap.R`).\n\n## Steps, in order of first use\n\n| Tool | Parameters kept | Runs | First used |\n|---|---|---|---|\n| SeqKit stats | – | 1 | 2026-12-15 09:03:02 |\n| FastQC | – | 1 | 2026-12-15 09:04:10 |\n| MultiQC | – | 1 | 2026-12-15 09:08:31 |\n| fastp | `-q 25 -l 50 --detect_adapter_for_pe` | 1 | 2026-12-15 09:09:48 |\n| Kraken 2 | `--db k2_standard_16gb --paired` | 1 | 2026-12-15 09:21:40 |\n| Bracken | `-d k2_standard_16gb -r 150 -l S` | 1 | 2026-12-15 09:24:45 |\n| Nextflow · nf-core/mag | `-r 3.1.0 -profile docker --skip_spades --binqc_tool checkm2` | 1 | 2026-12-16 08:53:30 |\n| ABRicate | `--db card --minid 90 --mincov 80` | 1 | 2026-12-17 13:42:40 |\n| AMRFinderPlus | `--plus` | 1 | 2026-12-17 13:44:31 |\n\n## Provenance\n\n- Nextflow run: nostalgic_kare · ERR · session 1f3c9e0a-77b2-4d1e-9c55-2a8e0d6b41f7\n- Nextflow run: nostalgic_kare · OK · session 1f3c9e0a-77b2-4d1e-9c55-2a8e0d6b41f7\n- Software environment: conda: amr-qc (record it with `conda env export -n amr-qc`)\n- Software environment: conda: amr-annot (record it with `conda env export -n amr-annot`)\n- Code: git amr-survey main@4c1e9a2\n- Code: git amr-survey main@9b07d35\n- Code: git amr-survey main@e51d2f8\n\n## References to check\n\nPointers only: confirm each reference and add the full citation.\n\n- SeqKit: Shen W et al. (2016) PLoS ONE\n- FastQC: Andrews S (2010) FastQC, Babraham Bioinformatics\n- MultiQC: Ewels P et al. (2016) Bioinformatics\n- fastp: Chen S et al. (2018) Bioinformatics\n- Kraken 2: Wood DE et al. (2019) Genome Biology\n- Bracken: Lu J et al. (2017) PeerJ Computer Science\n- Nextflow: Di Tommaso P et al. (2017) Nature Biotechnology\n- nf-core: Ewels PA et al. (2020) Nature Biotechnology\n- nf-core/mag: see the pipeline's CITATIONS.md and Zenodo DOI for the release you used\n- ABRicate: Seemann T, ABRicate (GitHub)\n- AMRFinderPlus: Feldgarden M et al. (2021) Scientific Reports\n- R: R Core Team, R: A language and environment for statistical computing\n"}</script>
+<script>(function(){"use strict";
+const D=JSON.parse(document.getElementById("wl-data").textContent);
+const LOG=D.log,FILE=D.file,MADE=D.made,METHODS=D.methods||"";
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const PRIV="[private command not logged]";
+const fmt=s=>s<60?s+"s":s<3600?Math.floor(s/60)+"m "+String(s%60).padStart(2,"0")+"s":Math.floor(s/3600)+"h "+String(Math.floor(s%3600/60)).padStart(2,"0")+"m";
+const isFail=e=>e.t==="cmd"&&e.rc!==null&&e.rc!==0;
+const KINDLBL={important:"Important",question:"Question / to do",answer:"Answer"};
+const app=document.getElementById("app");
+// sessions
+const sessions=[];let cur=null;
+for(const e of LOG){
+  if(e.t==="on"){cur={date:e.date,host:e.host,dir:e.dir,events:[],end:null};sessions.push(cur);continue}
+  if(!cur){cur={date:"",host:"",dir:"",events:[],end:null};sessions.push(cur)}
+  if(e.t==="off"){cur.end=e;cur=null;continue}
+  cur.events.push(e)}
+const all=sessions.flatMap(s=>s.events);
+const cmds=all.filter(e=>e.t==="cmd"&&e.cmd!==PRIV),fails=cmds.filter(isFail);
+const notes=all.filter(e=>e.t==="note"&&e.kind!=="heading"),openQ=notes.filter(e=>e.kind==="question"&&e.a==null);
+const total=cmds.reduce((a,e)=>a+(e.s||0),0),maxS=Math.max(1,...cmds.map(e=>e.s||0));
+// header
+const brand=el("div","brand");brand.append(el("i"),document.createTextNode("worklog"));
+const back=el("a",null,"All logs →");back.href="./index.html";brand.append(back);
+app.append(brand,el("h1",null,FILE));
+const first=sessions.find(s=>s.date);
+app.append(el("div","meta",[first&&first.date,first&&first.host].filter(Boolean).join("  ·  ")+(sessions.length?"  ·  "+sessions.length+" session"+(sessions.length>1?"s":""):"")));
+const stats=el("div","stats");
+[[cmds.length,"commands",""],[notes.length,openQ.length?"notes · "+openQ.length+" open question"+(openQ.length>1?"s":""):"notes","note"],[fails.length,"failed",fails.length?"fail":""],[fmt(total),"time in commands",""],[sessions.length,"sessions",""]]
+.forEach(([v,l,c])=>{const s=el("div","stat "+c);s.append(el("b",null,String(v)),el("span",null,l));stats.append(s)});
+app.append(stats);
+// strip
+const nodes=new Map();
+function jump(e){setFilter("all");q.value="";apply();const n=nodes.get(e);if(n){n.scrollIntoView({behavior:"smooth",block:"center"});n.classList.remove("flash");void n.offsetWidth;n.classList.add("flash")}}
+if(all.length){const strip=el("div","box strip");
+  sessions.forEach((s,i)=>{const row=el("div","strow");row.append(el("span","lbl",(s.date||"").slice(11,16)||"session "+(i+1)));
+    const t=el("div","ticks");
+    s.events.forEach(e=>{let k;
+      if(e.t==="note"){if(e.kind==="heading")return;k=e.kind}
+      else if(e.t==="ctx"){if(e.kind!=="nextflow")return;k="nf"}
+      else k=e.cmd===PRIV?"priv":e.rc===null?"unk":e.rc?"fail":"";
+      const b=el("button","tick "+k);
+      b.title=e.time+"  "+(e.t==="note"?e.text:e.t==="ctx"?"nextflow "+e.text:e.cmd)+(e.t==="cmd"&&e.dur?"   ("+(e.rc?"exit "+e.rc+", ":"")+e.dur+")":"");
+      b.onclick=()=>jump(e);t.append(b)});
+    row.append(t);strip.append(row)});
+  app.append(strip)}
+// bar
+const bar=el("div","bar"),seg=el("div","seg");let mode="all";const btns={};
+[["all","All"],["notes","Notes"],["important","Important"],["questions","Questions"],["fail","Failures"]].forEach(([k,l])=>{const b=el("button",null,l);b.onclick=()=>setFilter(k);btns[k]=b;seg.append(b)});
+const q=el("input");q.type="search";q.placeholder="Search commands and notes…";q.oninput=apply;
+bar.append(seg,q);
+let panel=null;
+if(METHODS){const mb=el("button","btn","Methods draft");bar.append(mb);
+  panel=el("div","box panel");panel.hidden=true;panel.append(md(METHODS));
+  const cp=el("button","copy","Copy Markdown");cp.onclick=()=>copy(METHODS,cp,"Copy Markdown");panel.append(cp);
+  mb.onclick=()=>{panel.hidden=!panel.hidden;mb.classList.toggle("on",!panel.hidden)}}
+app.append(bar);if(panel)app.append(panel);
+// timeline
+const list=el("div");app.append(list);const secNodes=[];
+sessions.forEach((s,i)=>{const sec=el("section","session"),h=el("div","shead");
+  h.append(el("h2",null,s.date?"Session "+(i+1)+" · "+s.date.slice(0,10):"Session "+(i+1)));
+  const span=s.date?(s.date.slice(11,16)+" → "+(s.end?s.end.date.slice(11,16):"…")):"";
+  h.append(el("span","m",[span,s.host,s.dir].filter(Boolean).join("  ·  ")));sec.append(h);
+  const evs=el("div","events");
+  s.events.forEach(e=>{let row;
+    if(e.t==="ctx"){row=el("div","ev ctx "+e.kind);const loc=el("div","loc");
+      if(e.kind==="in")loc.append(document.createTextNode("in "+e.text));
+      else{const c=el("span","chip"+(e.kind==="nextflow"?" nf"+(/· ERR/.test(e.text)?" err":""):""));c.append(el("b",null,e.kind+" "),document.createTextNode(e.text));loc.append(c)}
+      row.append(el("div","time",e.time),el("div","dot"),loc)}
+    else if(e.t==="note"&&e.kind==="heading"){row=el("div","ev heading");row.append(el("div","time",e.time),el("div","dot"),el("h3",null,e.text))}
+    else if(e.t==="note"){row=el("div","ev note "+e.kind);const c=el("div","card");
+      if(KINDLBL[e.kind])c.append(el("span","kind",KINDLBL[e.kind]));
+      if(e.kind==="answer"&&e.q!=null){const q=LOG[e.q],r=el("button","qref","↳ "+(q.text.length>110?q.text.slice(0,110)+"…":q.text));r.title="Go to the question";r.onclick=()=>jump(q);c.append(r)}
+      c.append(document.createTextNode(e.text));
+      if(e.kind==="question"){if(e.a!=null){const a=LOG[e.a],b=el("button","qstat done","✓ answered "+(a.day&&a.day!==e.day?a.day.slice(5)+" ":"")+a.time.slice(0,5)+" ↓");b.title="Go to the answer";b.onclick=()=>jump(a);c.append(b)}
+        else c.append(el("span","qstat open","open"))}
+      row.append(el("div","time",e.time),el("div","dot"),c)}
+    else if(e.cmd===PRIV){row=el("div","ev priv");row.append(el("div","time",e.time),el("div","dot"),el("div","loc","private command — not logged"))}
+    else{const k=e.rc===null?"unk":e.rc?"fail":"ok";row=el("div","ev "+k);
+      const card=el("div","card");card.append(el("pre","cmd",e.cmd));
+      const foot=el("div","foot");foot.append(el("span","pill",e.rc===null?"no result":e.rc?"✗ exit "+e.rc+" · "+e.dur:"✓ "+e.dur));
+      const db=el("div","dbar"),fill=el("i");fill.style.width=e.rc===null?"0":Math.max(1.5,100*Math.log1p(e.s)/Math.log1p(maxS))+"%";
+      db.append(fill);foot.append(db);card.append(foot);
+      const cp=el("button","copy","copy");cp.onclick=()=>copy(e.cmd,cp,"copy");card.append(cp);
+      row.append(el("div","time",e.time),el("div","dot"),card)}
+    row.id="e"+e.i;row._e=e;nodes.set(e,row);evs.append(row)});
+  sec.append(evs);
+  if(s.end)sec.append(el("div","end",(s.end.how==="OFF"?"■ stopped ":"■ shell closed ")+s.end.date.slice(11,19)));
+  list.append(sec);secNodes.push(sec)});
+const empty=el("div","empty","Nothing matches.");empty.hidden=true;list.append(empty);
+if(!all.length)list.prepend(el("div","empty","This log is empty so far."));
+function copy(t,b,label){const done=()=>{b.textContent="Copied";setTimeout(()=>b.textContent=label,1200)};
+  const fb=()=>{const a=el("textarea");a.value=t;document.body.append(a);a.select();try{document.execCommand("copy");done()}catch(_){}a.remove()};
+  if(navigator.clipboard)navigator.clipboard.writeText(t).then(done,fb);else fb()}
+function setFilter(k){mode=k;for(const b in btns)btns[b].classList.toggle("on",b===k);apply()}
+function apply(){const term=q.value.trim().toLowerCase();let any=false;
+  secNodes.forEach(sec=>{let vis=0;
+    sec.querySelectorAll(".ev").forEach(r=>{const e=r._e;let show=true;
+      if(mode==="notes")show=e.t==="note";
+      if(mode==="important")show=e.t==="note"&&e.kind==="important";
+      if(mode==="questions")show=e.t==="note"&&(e.kind==="question"||e.kind==="answer");
+      if(mode==="fail")show=isFail(e);
+      if(term)show=show&&(e.t==="cmd"||e.t==="note")&&((e.cmd||e.text||"").toLowerCase().includes(term));
+      if(e.t==="ctx"&&(mode!=="all"||term))show=false;
+      r.hidden=!show;if(show&&e.t!=="ctx")vis++});
+    sec.hidden=!vis&&(mode!=="all"||!!term);if(!sec.hidden)any=true});
+  empty.hidden=any||!all.length}
+function md(src){const root=el("div","md"),L=src.split("\n");let i=0,ul=null;
+  const inl=(p,t)=>{t.split("`").forEach((x,k)=>{if(!x)return;if(k%2)p.append(el("code",null,x));
+    else x.split("**").forEach((y,j)=>{if(y)p.append(j%2?el("strong",null,y):document.createTextNode(y))})});return p};
+  while(i<L.length){const s=L[i];let m;
+    if(s.startsWith("|")){const tb=el("table");let r=0;
+      while(i<L.length&&L[i].startsWith("|")){const row=L[i++];if(/^\|[\s:|-]+\|$/.test(row))continue;
+        const tr=el("tr");row.replace(/\\\|/g,"\u0000").replace(/^\||\|$/g,"").split("|").forEach(c=>tr.append(inl(el(r?"td":"th"),c.replace(/\u0000/g,"|").trim())));
+        tb.append(tr);r++}root.append(tb);ul=null;continue}
+    if((m=s.match(/^(#{1,3}) (.*)/))){root.append(inl(el("h"+Math.min(4,m[1].length+2)),m[2]));ul=null}
+    else if((m=s.match(/^[-*] (.*)/))){if(!ul){ul=el("ul");root.append(ul)}ul.append(inl(el("li"),m[1]))}
+    else if((m=s.match(/^> ?(.*)/))){root.append(inl(el("blockquote"),m[1]));ul=null}
+    else if(s.trim()===""){ul=null}
+    else{root.append(inl(el("p"),s.replace(/^_(.*)_$/,"$1")));ul=null}
+    i++}
+  return root}
+setFilter("all");
+app.append(el("footer",null,"Made by worklog from "+FILE+" · "+MADE));
+const h=location.hash.match(/^#e(\d+)$/);if(h){const e=LOG[+h[1]];if(e&&nodes.get(e))setTimeout(()=>jump(e),60)}
+})();</script></body></html>

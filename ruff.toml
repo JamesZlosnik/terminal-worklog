@@ -1,0 +1,13 @@
+# Ruff lint settings (https://docs.astral.sh/ruff/). Run: ruff check
+# bin/worklog-render has no .py extension, so it is listed explicitly.
+extend-include = ["bin/worklog-render"]
+# The renderer must keep running on Python 3.6 (Ruff's oldest target is 3.7).
+target-version = "py37"
+line-length = 130
+
+[lint]
+select = ["E", "F", "W", "B"]
+ignore = [
+  "E501",   # long lines: the page templates are long on purpose
+  "B905",   # zip(strict=...) needs Python 3.10
+]

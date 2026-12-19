@@ -1,0 +1,70 @@
+
+=== worklog ON — 2026-12-15 09:02:11 — mbp — ~/projects/amr-survey ===
+09:02:11  [env conda: amr-qc]
+09:02:11  [git amr-survey main@4c1e9a2]
+09:02:15  ## Batch 2: read QC
+09:02:40  # Sequencing core re-demultiplexed lanes 3–4; re-running QC on all of batch 2
+09:03:02  $ seqkit stats -j 8 raw/batch2/*.fastq.gz > qc/raw_stats_b2.tsv
+            ↳ ok · 48s
+09:04:10  $ fastqc -t 8 -o qc/raw raw/batch2/*.fastq.gz
+            ↳ ok · 4m12s
+09:08:31  $ multiqc qc/raw -o qc/raw --force
+            ↳ ok · 21s
+09:09:05  #! Adapter content high in S14–S19 (Nextera); trim those with stricter settings
+09:09:48  $ for s in S14 S15 S16 S17 S18 S19; do
+            fastp -i raw/batch2/${s}_R1.fastq.gz -I raw/batch2/${s}_R2.fastq.gz \
+              -o trim/${s}_R1.fq.gz -O trim/${s}_R2.fq.gz -q 25 -l 50 --detect_adapter_for_pe -w 8
+            done
+            ↳ ok · 11m38s
+09:21:40  $ kraken2 --db ~/db/k2_standard_16gb --threads 16 --paired --report kraken/S14.report trim/S14_R1.fq.gz trim/S14_R2.fq.gz > /dev/null
+            ↳ ok · 2m51s
+09:24:45  $ bracken -d ~/db/k2_standard_16gb -i kraken/S14.report -o kraken/S14.bracken -r 150 -l S
+            ↳ ok · 3s
+09:25:30  #? Is 16 GB Kraken DB enough for influent samples, or switch to the full standard DB?
+=== worklog OFF — 2026-12-15 09:31:02 ===
+
+=== worklog ON — 2026-12-16 08:47:30 — mbp — ~/projects/amr-survey ===
+08:47:30  [git amr-survey main@4c1e9a2]
+08:47:35  ## Assembly and binning (nf-core/mag)
+08:47:50  #= Switching to the full standard DB: the 16 GB one left ~12% more influent reads unclassified on S14
+08:48:02  $ export NCBI_API_KEY=[REDACTED]
+            ↳ ok · 0s
+08:48:30  $ nextflow run nf-core/mag -r 3.1.0 -profile docker --input samplesheet_b2.csv --outdir results/mag_b2 --skip_spades --binqc_tool checkm2 -resume
+            ↳ EXIT 1 · 2m04s
+08:50:34  [nextflow nostalgic_kare · ERR · session 1f3c9e0a-77b2-4d1e-9c55-2a8e0d6b41f7]
+08:51:20  #! MEGAHIT ran out of memory on S17 (exit 137). Raising process memory in conf/custom.config
+08:52:02  $ nano conf/custom.config
+            ↳ ok · 1m10s
+08:53:30  $ nextflow run nf-core/mag -r 3.1.0 -profile docker -c conf/custom.config --input samplesheet_b2.csv --outdir results/mag_b2 --skip_spades --binqc_tool checkm2 -resume
+            ↳ ok · 1h47m
+10:40:41  [nextflow nostalgic_kare · OK · session 1f3c9e0a-77b2-4d1e-9c55-2a8e0d6b41f7]
+10:41:05  $ git add conf/custom.config && git commit -m "Raise MEGAHIT memory for batch 2"
+            ↳ ok · 1s
+10:41:06  [git amr-survey main@9b07d35]
+=== worklog OFF — 2026-12-16 10:44:12 ===
+
+=== worklog ON — 2026-12-17 13:40:15 — mbp — ~/projects/amr-survey ===
+13:40:15  [env conda: amr-annot]
+13:40:16  [git amr-survey main@9b07d35]
+13:40:20  ## AMR annotation of MAGs
+13:40:22  [in ~/projects/amr-survey/results/mag_b2]
+13:40:25  $ ls GenomeBinning/QC/
+            ↳ ok · 0s
+13:41:05  # 38 bins total; 21 pass ≥90% completeness / ≤5% contamination (CheckM2)
+13:42:40  $ abricate --db card --minid 90 --mincov 80 --threads 8 GenomeBinning/MaxBin2/*.fa > ../../amr/card_b2.tsv
+            ↳ ok · 1m52s
+13:44:31  $ amrfinder --plus -n GenomeBinning/MaxBin2/S17.003.fa --threads 8 -o ../../amr/S17.003.amrfinder.tsv
+            ↳ ok · 2m40s
+13:47:51  $ Rscript ../../scripts/plot_amr_heatmap.R ../../amr/card_b2.tsv
+            ↳ EXIT 1 · 3s
+13:48:20  $ [private command not logged]
+            ↳ ok · 0s
+13:48:42  $ Rscript ../../scripts/plot_amr_heatmap.R --input ../../amr/card_b2.tsv --out ../../figs/amr_b2.pdf
+            ↳ ok · 9s
+13:49:10  # Heatmap looks right. blaTEM and tetM dominate in the influent samples
+13:49:40  #? Check whether S17.003 tetM hit is on a contig edge (possible mis-assembly)
+13:50:15  [in ~/projects/amr-survey]
+13:50:15  $ git add scripts figs && git commit -m "AMR heatmap for batch 2"
+            ↳ ok · 1s
+13:50:16  [git amr-survey main@e51d2f8]
+=== worklog OFF — 2026-12-17 13:52:40 ===

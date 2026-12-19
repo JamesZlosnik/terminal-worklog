@@ -1,0 +1,3 @@
+#!/bin/sh
+# Test stand-in: record the arguments, one call per line.
+for a in "$@"; do printf '%s|' "$a"; done >> "${WL_TEST_NOTIFY:-/dev/null}"; echo >> "${WL_TEST_NOTIFY:-/dev/null}"

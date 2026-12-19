@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "$@" >> "${WL_TEST_OPEN:-/dev/null}"
